@@ -11,7 +11,7 @@ import BrandMark from '@/components/BrandMark';
 export default function DashboardLayout() {
     const [isSidebarOpen, setIsSidebarOpen] = useState(false);
     const [hasLoadedBusinesses, setHasLoadedBusinesses] = useState(false);
-    const { currentBusiness, fetchBusinesses, isLoading } = useBusinessStore();
+    const { currentBusiness, businesses, fetchBusinesses, isLoading } = useBusinessStore();
     const logout = useAuthStore((state) => state.logout);
 
     useEffect(() => {
@@ -21,6 +21,7 @@ export default function DashboardLayout() {
     const needsBusiness = hasLoadedBusinesses && !isLoading && (
         !currentBusiness || currentBusiness.onboarding_completed_at == null
     );
+    const hasOnlySuspendedBusinesses = hasLoadedBusinesses && !isLoading && !currentBusiness && businesses.length > 0;
 
     return (
         <div className="flex h-screen bg-background">
@@ -73,10 +74,16 @@ export default function DashboardLayout() {
                                 <Loader2 className="mr-2 h-5 w-5 animate-spin" />
                                 Cargando configuración...
                             </div>
+                        ) : hasOnlySuspendedBusinesses ? (
+                            <section className="mx-auto max-w-xl rounded-lg border border-border bg-card p-8 text-center">
+                                <h1 className="text-xl font-semibold">No tienes negocios activos</h1>
+                                <p className="mt-3 text-sm text-muted-foreground">Contacta al administrador de la plataforma para revisar el acceso de tus negocios.</p>
+                                <Button className="mt-6" variant="outline" onClick={() => void logout()}>Cerrar sesión</Button>
+                            </section>
                         ) : needsBusiness ? (
                             <BusinessOnboarding />
                         ) : (
-                            <Outlet />
+                            <Outlet key={currentBusiness?.id} />
                         )}
                     </div>
                 </main>

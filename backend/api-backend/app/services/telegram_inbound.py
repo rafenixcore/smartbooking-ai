@@ -36,7 +36,6 @@ from app.utils import telegram_ui
 from app.utils.conversation_routing import (
     is_reserved_customer_display_name,
 )
-from app.core.orchestrator import run_conversation_turn
 
 logger = logging.getLogger(__name__)
 
@@ -95,16 +94,10 @@ def _command_base(text: str) -> str:
 async def _send_welcome_for_business(business_id: int, chat_id: str) -> None:
     info = await db_service.get_business(business_id)
     name = info.get("name") or "el negocio"
-    if config.ai_enabled:
-        msg = (
-            f"¡Hola! Estás en el chat de <b>{name}</b>.\n\n"
-            "Podés pedir turnos, consultar o cancelar citas con lenguaje natural."
-        )
-    else:
-        msg = (
-            f"¡Hola! Estás en el chat de <b>{name}</b>.\n\n"
-            "Podés agendar, consultar o cancelar citas eligiendo las opciones del menú."
-        )
+    msg = (
+        f"¡Hola! Estás en el chat de <b>{name}</b>.\n\n"
+        "Podés agendar, consultar o cancelar citas eligiendo las opciones del menú."
+    )
     await telegram_client.send_text_message(chat_id=chat_id, message=msg)
     user_key = tg_chat_key(chat_id)
     await _after_welcome_onboarding(business_id, user_key, chat_id)
@@ -191,7 +184,13 @@ async def _handle_telegram_display_name_capture(
             "(por ejemplo <b>María</b> o <b>Juan Pérez</b>), hasta cuatro palabras."
         )
     display = message_text.strip().title()
-    result = await db_service.find_or_create_customer(business_id, user_key, display)
+    try:
+        result = await db_service.find_or_create_customer(business_id, user_key, display)
+    except db_service.DuplicateCustomerMatchError:
+        return (
+            "El negocio necesita revisar fichas duplicadas para este teléfono "
+            "antes de continuar. Por favor, contacta directamente al negocio."
+        )
     customer = result["customer"]
     await conversation_manager.set_customer_info(
         business_id, user_key, customer["id"], customer["name"] or display
@@ -199,10 +198,6 @@ async def _handle_telegram_display_name_capture(
     await conversation_manager.update_context(business_id, user_key, {"state": "idle"})
     nm = customer["name"] or display
     return telegram_ui.main_menu_reply(f"¡Gracias, <b>{nm}</b>! Ya te tengo presente.", nm)
-
-
-async def _run_nlu_pipeline(business_id: int, user_key: str, message_text: str) -> str:
-    return await run_conversation_turn(business_id, user_key, message_text)
 
 
 # Códigos de invitación reales son ~24+ chars (secrets.token_urlsafe). Mínimo 16 evita
@@ -380,15 +375,18 @@ async def process_telegram_update(payload: dict) -> dict:
                 return {"status": "ok"}
 
             # Guided menu router
-            from app.services.rate_limit_async import consume_daily_quota
+            from app.services.shared_usage_limits import consume_daily_quota
 
             decision = route_guided_message(message_text, ctx)
             quota = await consume_daily_quota(
                 business_id=business_id,
                 user_channel_id=telegram_user_id,
                 is_ai_message=decision.uses_ai,
+                source="telegram",
+                total_limit=config.TG_DAILY_TOTAL_LIMIT,
+                ai_limit=config.TG_DAILY_AI_LIMIT,
             )
-            if not quota["allowed"]:
+            if not quota["allowed"] and (ctx.get("state") or "idle") == "idle":
                 logger.info("tg_quota_blocked business=%s user=%s", business_id, telegram_user_id)
                 await telegram_client.send_text_message(chat_id=chat_id, message=quota["message"])
                 return {"status": "ok"}
@@ -404,13 +402,12 @@ async def process_telegram_update(payload: dict) -> dict:
                 await _send_bot_reply(chat_id, business_id, user_key, guided)
                 return {"status": "ok"}
 
-            # NLU pipeline fallback (guided returned None)
-            logger.info(
-                "tg_route pass_through kind=%s uses_ai=%s business=%s user=%s",
-                decision.kind, decision.uses_ai, business_id, telegram_user_id,
+            # La ruta guiada devuelve una respuesta segura incluso ante entradas
+            # no reconocidas; no se interpreta texto libre en esta fase.
+            response_text = BotReply(
+                "Elegí una opción del menú para continuar.",
+                keyboard=telegram_ui.main_menu_keyboard(),
             )
-            response_text = await _run_nlu_pipeline(business_id, user_key, message_text)
-            logger.info("tg_route ai_pipeline business=%s user=%s", business_id, telegram_user_id)
             await conversation_manager.save_message(business_id, user_key, "user", message_text)
             await conversation_manager.save_message(business_id, user_key, "assistant", response_text)
             await _send_bot_reply(chat_id, business_id, user_key, response_text)

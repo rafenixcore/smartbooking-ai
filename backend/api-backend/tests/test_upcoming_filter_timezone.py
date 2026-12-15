@@ -1,13 +1,4 @@
-"""
-Bug #1 (bloqueante): desincronización cita confirmada vs "ver mis citas".
-
-El sistema guarda la hora local del negocio estampada como UTC (_utc_datetime):
-una cita de 9:00 AM en Santo Domingo (UTC-4) queda en la BD como 09:00 UTC.
-El filtro "upcoming" debe comparar contra el reloj OPERATIVO del negocio
-(también estampado como UTC), no contra datetime.now() naive del servidor —
-que en Railway (UTC) hacía que la cita del día quedara excluida de "próximas"
-desde las 5:00 AM local, 4 horas antes de ocurrir.
-"""
+"""UTC instants are compared against the actual current UTC instant."""
 from datetime import date, datetime, time as dtime, timezone
 from zoneinfo import ZoneInfo
 
@@ -24,17 +15,16 @@ class _Clock(datetime):
         return cls.now_value
 
 
-def test_upcoming_now_stamps_operational_wallclock_as_utc(monkeypatch):
-    """8:55 AM local del negocio se estampa como 08:55 UTC (no como 12:55 UTC real)."""
+def test_upcoming_now_returns_real_utc_instant(monkeypatch):
     monkeypatch.setattr(db_service, "datetime", _Clock)
     _Clock.now_value = datetime(2026, 8, 28, 8, 55, tzinfo=DEFAULT_OPERATIONAL_TZ)
 
-    assert db_service._upcoming_now() == datetime(2026, 8, 28, 8, 55, tzinfo=timezone.utc)
+    assert db_service._upcoming_now() == datetime(2026, 8, 28, 12, 55, tzinfo=timezone.utc)
 
 
 def test_same_day_9am_appointment_visible_at_855am_local(monkeypatch):
     """Cita de hoy 9:00 AM local (guardada 09:00 UTC) es 'próxima' a las 8:55 AM local."""
-    stored = db_service._utc_datetime(date(2026, 8, 28), dtime(9, 0))
+    stored = db_service._utc_datetime(date(2026, 8, 28), dtime(9, 0), ZoneInfo("America/Santo_Domingo"))
     monkeypatch.setattr(db_service, "datetime", _Clock)
     _Clock.now_value = datetime(2026, 8, 28, 8, 55, tzinfo=DEFAULT_OPERATIONAL_TZ)
 
@@ -43,7 +33,7 @@ def test_same_day_9am_appointment_visible_at_855am_local(monkeypatch):
 
 def test_same_day_9am_appointment_hidden_after_905am_local(monkeypatch):
     """La misma cita deja de ser 'próxima' recién después de las 9:00 AM local (ya pasó)."""
-    stored = db_service._utc_datetime(date(2026, 8, 28), dtime(9, 0))
+    stored = db_service._utc_datetime(date(2026, 8, 28), dtime(9, 0), ZoneInfo("America/Santo_Domingo"))
     monkeypatch.setattr(db_service, "datetime", _Clock)
     _Clock.now_value = datetime(2026, 8, 28, 9, 5, tzinfo=DEFAULT_OPERATIONAL_TZ)
 

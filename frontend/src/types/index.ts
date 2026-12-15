@@ -51,6 +51,9 @@ export interface Business {
   latitude?: number
   longitude?: number
   timezone: string
+  min_booking_notice_minutes?: number | null
+  max_booking_advance_days?: number | null
+  appointment_start_increment_minutes?: number
   config_json?: Record<string, unknown>
   is_active: boolean
   daily_notification_enabled: boolean
@@ -64,6 +67,25 @@ export interface BusinessFormData {
   phone: string
   description?: string
   address?: string
+  timezone?: string
+  min_booking_notice_minutes?: number | null
+  max_booking_advance_days?: number | null
+  appointment_start_increment_minutes?: number
+}
+
+export interface BusinessReadiness {
+  business_id: number
+  business_active: boolean
+  profile_ready: boolean
+  catalog_ready: boolean
+  schedule_ready: boolean
+  travel_ready: boolean
+  whatsapp_configured: boolean
+  whatsapp_verified: boolean
+  ready_for_manual_appointments: boolean
+  ready_for_whatsapp_appointments: boolean
+  manual_blockers: string[]
+  whatsapp_blockers: string[]
 }
 
 export interface OwnerInvitationPreview {
@@ -83,6 +105,7 @@ export interface Service {
   description?: string
   duration_minutes: number // minutes
   buffer_minutes: number // minutes
+  buffer_configured?: boolean
   price: string // decimal
   is_active: boolean
   created_at: string
@@ -93,7 +116,7 @@ export interface ServiceFormData {
   name: string
   description?: string
   duration_minutes: number
-  buffer_minutes: number
+  buffer_minutes: number | ''
   price: number | string
   is_active: boolean
 }
@@ -137,6 +160,7 @@ export interface ScheduleException {
   updated_at: string
   deleted_at?: string | null
   deleted_by?: number | null
+  resolution_json?: { appointments?: Array<Record<string, unknown>> } | null
 }
 
 export interface ScheduleExceptionFormData {
@@ -193,12 +217,10 @@ export interface CustomerFormData {
 
 export type AppointmentStatus =
   | 'pending'
-  | 'scheduled'
   | 'confirmed'
-  | 'pending_confirmation'
   | 'completed'
   | 'cancelled'
-  | 'no_show'
+  | 'unknown'
 
 export interface Appointment {
   id: number
@@ -217,19 +239,22 @@ export interface Appointment {
   }
   scheduled_at: string // ISO datetime
   status: AppointmentStatus
-  notes?: string
   cancellation_notes?: string
   reminder_24h_sent: boolean
   reminder_2h_sent: boolean
   created_at: string
   updated_at: string
+  terms_source?: string
+  buffer_minutes_snapshot?: number
+  location_address_snapshot?: string
+  location_source?: string
+  operational_interval_confirmed?: boolean
 }
 
 export interface AppointmentFormData {
   customer_id: number | string
   service_id: number | string
   scheduled_at: string
-  notes?: string
 }
 
 // ============================================================================
@@ -336,6 +361,8 @@ export interface PaginatedResponse<T> {
   next: string | null
   previous: string | null
   results: T[]
+  offset?: number
+  limit?: number
 }
 
 export interface ApiError {

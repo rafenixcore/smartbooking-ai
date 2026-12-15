@@ -1,10 +1,19 @@
 import asyncio
 from datetime import date
+import pytest
 
 from app.core import orchestrator as orch
 from app.handlers import booking_calendar_handler as calendar_handler
 from app.handlers import booking_handler
 from app.services import db_service
+
+
+@pytest.fixture(autouse=True)
+def allow_booking_in_calendar_tests(monkeypatch):
+    async def no_block(_business_id):
+        return None
+
+    monkeypatch.setattr(db_service, "get_business_booking_block_reason", no_block)
 
 
 def test_get_available_days_in_range_filters_empty_days(monkeypatch):
@@ -41,7 +50,10 @@ def test_current_week_shows_available_days(monkeypatch):
         async def fake_update(_bid, _user, payload):
             captured.update(payload)
 
-        monkeypatch.setattr(calendar_handler, "_today", lambda: date(2026, 6, 1))
+        async def fake_today(_business_id):
+            return date(2026, 6, 1)
+
+        monkeypatch.setattr(calendar_handler, "_today", fake_today)
         monkeypatch.setattr(calendar_handler.db_service, "get_available_days_in_range", fake_days)
         monkeypatch.setattr(calendar_handler.conversation_manager, "update_context", fake_update)
 
@@ -49,7 +61,7 @@ def test_current_week_shows_available_days(monkeypatch):
             1,
             "tg:1",
             3,
-            {"pending_data": {"service": "Corte"}},
+            {"pending_data": {"service": "Servicio inicial"}},
             reset_stack=True,
         )
 
@@ -78,7 +90,10 @@ def test_current_week_no_availability_jumps_to_month(monkeypatch):
         async def fake_update(_bid, _user, payload):
             states.append(payload["state"])
 
-        monkeypatch.setattr(calendar_handler, "_today", lambda: date(2026, 6, 1))
+        async def fake_today(_business_id):
+            return date(2026, 6, 1)
+
+        monkeypatch.setattr(calendar_handler, "_today", fake_today)
         monkeypatch.setattr(calendar_handler.db_service, "get_available_days_in_range", fake_days)
         monkeypatch.setattr(calendar_handler.conversation_manager, "update_context", fake_update)
 
@@ -86,7 +101,7 @@ def test_current_week_no_availability_jumps_to_month(monkeypatch):
             1,
             "tg:1",
             3,
-            {"pending_data": {"service": "Corte"}},
+            {"pending_data": {"service": "Servicio inicial"}},
         )
 
         assert "¿En qué mes" in response
@@ -107,7 +122,10 @@ def test_month_list_shows_only_available_months(monkeypatch):
         async def fake_update(_bid, _user, payload):
             captured.update(payload)
 
-        monkeypatch.setattr(calendar_handler, "_today", lambda: date(2026, 6, 1))
+        async def fake_today(_business_id):
+            return date(2026, 6, 1)
+
+        monkeypatch.setattr(calendar_handler, "_today", fake_today)
         monkeypatch.setattr(calendar_handler.db_service, "get_available_days_in_range", fake_days)
         monkeypatch.setattr(calendar_handler.conversation_manager, "update_context", fake_update)
 
@@ -123,6 +141,36 @@ def test_month_list_shows_only_available_months(monkeypatch):
         assert captured["pending_data"]["calendar_months"] == [
             {"index": 1, "year": 2026, "month": 7, "label": "Julio 2026"}
         ]
+
+    asyncio.run(_run())
+
+
+def test_month_calendar_can_page_without_three_month_cutoff(monkeypatch):
+    async def _run():
+        captured = {}
+
+        async def fake_days(**kwargs):
+            return [{"date": kwargs["start_date"].isoformat(), "slot_count": 1, "label": "día"}]
+
+        async def fake_update(_bid, _user, payload):
+            captured.update(payload)
+
+        async def fake_today(_business_id):
+            return date(2026, 6, 1)
+
+        monkeypatch.setattr(calendar_handler, "_today", fake_today)
+        monkeypatch.setattr(calendar_handler.db_service, "get_available_days_in_range", fake_days)
+        monkeypatch.setattr(calendar_handler.conversation_manager, "update_context", fake_update)
+
+        response = await calendar_handler.handle_booking_month(
+            1,
+            "tg:1",
+            {"pending_data": {"service_id": 3, "calendar_month_offset": 4}},
+        )
+
+        assert [row[0]["text"] for row in response.keyboard[:3]] == ["Octubre 2026", "Noviembre 2026", "Diciembre 2026"]
+        assert any(button["callback_data"] == "month_next" for row in response.keyboard for button in row)
+        assert captured["pending_data"]["calendar_month_offset"] == 4
 
     asyncio.run(_run())
 
@@ -201,7 +249,7 @@ def test_day_selection_saves_date_and_continues_to_slots(monkeypatch):
         captured = {}
 
         async def fake_get_services(_bid):
-            return [{"id": 3, "name": "Corte", "price": 10, "duration_minutes": 30}]
+            return [{"id": 3, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {
@@ -227,7 +275,7 @@ def test_day_selection_saves_date_and_continues_to_slots(monkeypatch):
             "customer_id": 8,
             "customer_name": "Ana",
             "pending_data": {
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "service_id": 3,
                 "calendar_days": [{"date": "2026-07-02", "slot_count": 1, "label": "jueves 2"}],
             },
@@ -251,7 +299,7 @@ def test_calendar_to_slot_confirmation_creates_appointment(monkeypatch):
         created = {"called": False}
 
         async def fake_get_services(_bid):
-            return [{"id": 3, "name": "Corte", "price": 10, "duration_minutes": 30}]
+            return [{"id": 3, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {
@@ -266,10 +314,14 @@ def test_calendar_to_slot_confirmation_creates_appointment(monkeypatch):
 
         async def fake_create_appointment(_data):
             created["called"] = True
-            return {"id": 42}
+            return {
+                "id": 42,
+                "business_name": "Mi negocio",
+                "location_address_snapshot": "Calle 1",
+            }
 
         async def fake_get_business(_business_id):
-            return {"name": "Barbería", "address": "Calle 1"}
+            return {"name": "Mi negocio", "address": "Calle 1"}
 
         async def fake_update(_bid, _user, payload):
             state.update(payload)
@@ -290,7 +342,7 @@ def test_calendar_to_slot_confirmation_creates_appointment(monkeypatch):
             "customer_id": 8,
             "customer_name": "Ana",
             "pending_data": {
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "service_id": 3,
                 "calendar_days": [{"date": "2026-07-02", "slot_count": 1, "label": "jueves 2"}],
                 "date": "2026-07-02",
@@ -347,7 +399,10 @@ def test_calendar_input_invalid_increments_attempt_counter(monkeypatch):
         async def fail_nlu(*_args, **_kwargs):
             raise AssertionError("Calendar states must not call NLU")
 
-        monkeypatch.setattr(calendar_handler, "_today", lambda: date(2026, 6, 1))
+        async def fake_today(_business_id):
+            return date(2026, 6, 1)
+
+        monkeypatch.setattr(calendar_handler, "_today", fake_today)
         monkeypatch.setattr(calendar_handler.db_service, "get_available_days_in_range", fake_days)
         monkeypatch.setattr(calendar_handler.conversation_manager, "update_context", fake_update)
         monkeypatch.setattr(orch.conversation_manager, "save_message", fake_save)

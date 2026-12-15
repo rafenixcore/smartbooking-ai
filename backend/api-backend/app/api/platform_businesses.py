@@ -1,7 +1,7 @@
 """Listado y control de acceso de negocios para la plataforma."""
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.dependencies import get_current_platform_admin
 from app.config import config
-from app.models import Business, Owner, PlatformAdmin
+from app.models import Business, Owner, OwnerWhatsAppBinding, PlatformAdmin
 from app.services.admin_audit import new_admin_audit_event
 
 router = APIRouter()
@@ -78,9 +78,13 @@ class PlatformWhatsAppConfigOut(BaseModel):
     waba_id: str | None
     credentials_configured: bool
     status: Literal["unconfigured", "ids_saved"]
+    linked_business_name: str | None = None
 
 
-def _whatsapp_config_out(business: Business) -> PlatformWhatsAppConfigOut:
+def _whatsapp_config_out(
+    business: Business,
+    linked_business_name: str | None = None,
+) -> PlatformWhatsAppConfigOut:
     phone_id = business.whatsapp_phone_number_id
     waba_id = business.waba_id
     return PlatformWhatsAppConfigOut(
@@ -91,6 +95,7 @@ def _whatsapp_config_out(business: Business) -> PlatformWhatsAppConfigOut:
             config.META_WABA_TOKEN and config.META_APP_SECRET and config.META_VERIFY_TOKEN
         ),
         status="ids_saved" if phone_id and waba_id else "unconfigured",
+        linked_business_name=linked_business_name,
     )
 
 
@@ -103,7 +108,20 @@ async def read_platform_whatsapp_config(
     business = await db.scalar(select(Business).where(Business.id == business_id))
     if business is None:
         raise HTTPException(status_code=404, detail="No se encontró el negocio")
-    return _whatsapp_config_out(business)
+    linked_business_name = None
+    if business.owner_id is not None:
+        binding = await db.scalar(
+            select(OwnerWhatsAppBinding).where(
+                OwnerWhatsAppBinding.owner_id == business.owner_id
+            )
+        )
+        if binding is not None:
+            linked_business_name = await db.scalar(
+                select(Business.name).where(
+                    Business.id == binding.anchor_business_id
+                )
+            )
+    return _whatsapp_config_out(business, linked_business_name)
 
 
 @router.put("/{business_id}/whatsapp", response_model=PlatformWhatsAppConfigOut)
@@ -127,15 +145,45 @@ async def update_platform_whatsapp_config(
         await db.commit()
         raise HTTPException(status_code=404, detail="No se encontró el negocio")
 
+    if business.owner_id is None:
+        db.add(new_admin_audit_event(
+            admin_id=admin.id,
+            action="business.whatsapp.configure",
+            entity_type="business",
+            entity_id=business_id,
+            outcome="conflict",
+        ))
+        await db.commit()
+        raise HTTPException(status_code=409, detail="El negocio no tiene dueño asignado")
+
     phone_id = payload.whatsapp_phone_number_id
+    binding = await db.scalar(
+        select(OwnerWhatsAppBinding)
+        .where(OwnerWhatsAppBinding.owner_id == business.owner_id)
+        .with_for_update()
+    )
     if phone_id:
-        duplicate = await db.scalar(
-            select(Business.id).where(
-                Business.whatsapp_phone_number_id == phone_id,
-                Business.id != business_id,
+        duplicate_owner = await db.scalar(
+            select(OwnerWhatsAppBinding.owner_id).where(
+                OwnerWhatsAppBinding.phone_number_id == phone_id,
+                OwnerWhatsAppBinding.owner_id != business.owner_id,
             )
         )
-        if duplicate is not None:
+        legacy_anchor = await db.scalar(
+            select(Business).where(
+                Business.whatsapp_phone_number_id == phone_id,
+                Business.id != business_id,
+            ).with_for_update()
+        )
+        legacy_conflict = (
+            legacy_anchor is not None
+            and (
+                legacy_anchor.owner_id != business.owner_id
+                or binding is None
+                or binding.anchor_business_id != legacy_anchor.id
+            )
+        )
+        if duplicate_owner is not None or legacy_conflict:
             db.add(new_admin_audit_event(
                 admin_id=admin.id,
                 action="business.whatsapp.configure",
@@ -146,11 +194,44 @@ async def update_platform_whatsapp_config(
             await db.commit()
             raise HTTPException(
                 status_code=409,
-                detail="Ese Phone Number ID ya está vinculado a otro negocio",
+                detail="Ese Phone Number ID ya está vinculado a otro dueño o tiene un vínculo ambiguo",
             )
-
-    business.whatsapp_phone_number_id = phone_id
-    business.waba_id = payload.waba_id
+        if binding is not None and binding.anchor_business_id != business_id:
+            previous_anchor = await db.scalar(
+                select(Business)
+                .where(Business.id == binding.anchor_business_id)
+                .with_for_update()
+            )
+            if previous_anchor is not None:
+                previous_anchor.whatsapp_phone_number_id = None
+                previous_anchor.waba_id = None
+                await db.flush()
+        if binding is None:
+            binding = OwnerWhatsAppBinding(
+                owner_id=business.owner_id,
+                phone_number_id=phone_id,
+                waba_id=payload.waba_id,
+                anchor_business_id=business_id,
+                version=1,
+            )
+            db.add(binding)
+        elif (
+            binding.phone_number_id != phone_id
+            or binding.waba_id != payload.waba_id
+            or binding.anchor_business_id != business_id
+        ):
+            binding.phone_number_id = phone_id
+            binding.waba_id = payload.waba_id
+            binding.anchor_business_id = business_id
+            binding.version += 1
+            binding.updated_at = datetime.now(timezone.utc)
+        business.whatsapp_phone_number_id = phone_id
+        business.waba_id = payload.waba_id
+    else:
+        if binding is not None and binding.anchor_business_id == business_id:
+            await db.delete(binding)
+        business.whatsapp_phone_number_id = None
+        business.waba_id = None
     db.add(new_admin_audit_event(
         admin_id=admin.id,
         action="business.whatsapp.configure",
@@ -167,7 +248,10 @@ async def update_platform_whatsapp_config(
             detail="Ese Phone Number ID ya está vinculado a otro negocio",
         ) from None
     await db.refresh(business)
-    return _whatsapp_config_out(business)
+    return _whatsapp_config_out(
+        business,
+        business.name if payload.whatsapp_phone_number_id else None,
+    )
 
 
 def _business_out(business: Business, owner: Owner | None) -> PlatformBusinessOut:

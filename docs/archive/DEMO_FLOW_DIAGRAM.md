@@ -1,5 +1,7 @@
 # 🎭 SmartBooking AI - Diagrama de Flujos Completos
 
+> **Archivo histórico:** este diagrama conserva ejemplos y arquitectura de una demo anterior. No define el alcance ni el estado vigente del producto; consultar `specs/000-project-baseline/`.
+
 ## 📊 Resumen Ejecutivo
 
 **Sistema:** WhatsApp Bot para agendamiento de citas con IA

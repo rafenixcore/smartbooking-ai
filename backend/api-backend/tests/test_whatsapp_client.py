@@ -113,7 +113,7 @@ def test_send_list_message_builds_exact_payload(monkeypatch):
         {
             "title": "Servicios",
             "rows": [
-                {"id": "service_3", "title": "Corte de cabello"},
+                {"id": "service_3", "title": "Servicio inicial"},
                 {"id": "service_4", "title": "Barba"},
             ],
         }
@@ -169,7 +169,7 @@ def test_send_list_message_clips_long_titles_and_button(monkeypatch):
     sections = [
         {
             "title": "T" * 30,
-            "rows": [{"id": "service_1", "title": "Corte de cabello con barba y arreglo" * 2}],
+            "rows": [{"id": "service_1", "title": "Servicio personalizado y atención especializada " * 2}],
         }
     ]
 
@@ -234,7 +234,7 @@ def test_send_template_message_builds_payload(monkeypatch):
             "18095551234",
             "appointment_reminder",
             "es",
-            ["Ana", "Corte", "30 de agosto", "9:00 AM", "Barbería", "Calle 1"],
+            ["Ana", "Servicio inicial", "30 de agosto", "9:00 AM", "Mi negocio", "Calle 1"],
             button_payloads={0: "reminder_ack_5", 1: "modify_appt_5", 2: "cancel_appt_5"},
             phone_number_id="987654321",
         )
@@ -248,7 +248,7 @@ def test_send_template_message_builds_payload(monkeypatch):
     body = next(c for c in payload["template"]["components"] if c["type"] == "body")
     assert body["parameters"] == [
         {"type": "text", "text": p}
-        for p in ["Ana", "Corte", "30 de agosto", "9:00 AM", "Barbería", "Calle 1"]
+        for p in ["Ana", "Servicio inicial", "30 de agosto", "9:00 AM", "Mi negocio", "Calle 1"]
     ]
     buttons = [c for c in payload["template"]["components"] if c["type"] == "button"]
     assert len(buttons) == 3

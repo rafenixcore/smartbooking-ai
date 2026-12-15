@@ -9,6 +9,8 @@ Primary context for this repository:
 - `specs/000-project-baseline/` documents the current SmartBooking AI system.
 - `specs/001-guided-menu-bot/` documents the next planned conversational phase.
 - `specs/007-platform-admin-access-ui/plan.md` and `tasks.md` document the active commercial UI, invitation/recovery flows, and platform administration phase; check their current status before release.
+- `specs/008-general-purpose-appointments/` contains a proposed plan to remove sector-specific assumptions from the appointment product; it is planning only and is not authorization to implement.
+- `specs/010-reliable-appointments/plan.md` documents the proposed multi-business appointment design; complete its T001–T003 planning gates before implementation.
 
 Main rule: specs are the source of truth. If older docs conflict with
 `specs/000-project-baseline/`, follow the baseline and update stale docs when
@@ -31,4 +33,13 @@ Antes de empezar:
    Nunca se borra una entrada.
 
 Esto aplica igual a cambios de código que a cambios en Railway, Vercel o Neon.
+
+## Cambio de modelo para tareas asignadas
+
+Antes de empezar una tarea marcada **Luna** o **Sol** en `tasks.md`, comprueba
+el modelo activo. Si no coincide con el asignado, **detente y pide al usuario
+que cambie al modelo indicado**. No ejecutes la tarea ni cambies de modelo o
+delegues por tu cuenta mientras esperas. Una vez confirmado el cambio, retoma
+la tarea desde su estado registrado en el WORKLOG. Si el modelo activo ya
+coincide, continúa sin pedir otro cambio.
 

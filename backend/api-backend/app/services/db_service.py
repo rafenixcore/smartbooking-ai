@@ -1,31 +1,67 @@
 from typing import Dict, List, Optional
+from contextlib import asynccontextmanager
 from datetime import date as date_type
 from datetime import datetime, time, timedelta, timezone
+from sqlalchemy import func
 from sqlalchemy.future import select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.models import (
     Appointment,
+    AppointmentOccupancy,
     Business,
+    Owner,
+    OwnerWhatsAppBinding,
+    OwnerWhatsAppConversationState,
     Customer,
     ScheduleException,
     ScheduleRule,
     Service,
     TimeBlock,
 )
+from app.services.temporal import (
+    business_zone,
+    local_day_bounds,
+    local_wall_time_to_utc,
+    parse_date_in_zone,
+)
 from app.services.schedule_logic import apply_schedule_exceptions, build_slots
-from app.utils.channel_phone import normalize_channel_phone
-from app.utils.date_parse import DEFAULT_OPERATIONAL_TZ
+from app.utils.channel_phone import normalize_channel_phone, normalized_channel_phone_sql
+
+
+class DuplicateCustomerMatchError(Exception):
+    """Raised when one channel identity matches multiple active customer rows."""
+
+    def __init__(self, candidates: List[Dict]):
+        super().__init__("Customer phone matches multiple active customer records")
+        self.candidates = candidates
+
+
+async def _matching_active_customers(db: AsyncSession, business_id: int, phone: str) -> List[Customer]:
+    result = await db.execute(
+        select(Customer).filter(
+            Customer.business_id == business_id,
+            Customer.is_active.is_(True),
+            normalized_channel_phone_sql(Customer.phone_number) == normalize_channel_phone(phone),
+        ).order_by(Customer.id.asc())
+    )
+    return result.scalars().all()
+
+
+def _customer_candidate(customer: Customer) -> Dict:
+    return {"id": customer.id, "name": customer.name, "phone_number": customer.phone_number}
 
 async def get_customer_by_channel(business_id: int, phone: str) -> Optional[Dict]:
     phone = normalize_channel_phone(phone)
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(Customer).filter(Customer.business_id == business_id, Customer.phone_number == phone)
-        )
-        customer = result.scalars().first()
-        if not customer:
+        matches = await _matching_active_customers(db, business_id, phone)
+        if len(matches) > 1:
+            raise DuplicateCustomerMatchError([_customer_candidate(item) for item in matches])
+        if not matches:
             return None
+        customer = matches[0]
         return {
             "id": customer.id,
             "name": customer.name,
@@ -36,10 +72,15 @@ async def get_customer_by_channel(business_id: int, phone: str) -> Optional[Dict
 async def find_or_create_customer(business_id: int, phone: str, name: str) -> Dict:
     phone = normalize_channel_phone(phone)
     async with AsyncSessionLocal() as db:
-        result = await db.execute(
-            select(Customer).filter(Customer.business_id == business_id, Customer.phone_number == phone)
+        # Serialize customer creation per business so concurrent channel/API
+        # requests cannot both pass the duplicate check.
+        await db.execute(
+            select(Business.id).filter(Business.id == business_id).with_for_update()
         )
-        customer = result.scalars().first()
+        matches = await _matching_active_customers(db, business_id, phone)
+        if len(matches) > 1:
+            raise DuplicateCustomerMatchError([_customer_candidate(item) for item in matches])
+        customer = matches[0] if matches else None
 
         if not customer:
             customer = Customer(business_id=business_id, phone_number=phone, name=name)
@@ -59,7 +100,11 @@ async def find_or_create_customer(business_id: int, phone: str, name: str) -> Di
 
 async def get_business_services(business_id: int) -> List[Dict]:
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Service).filter(Service.business_id == business_id, Service.is_active == True))
+        result = await db.execute(select(Service).filter(
+            Service.business_id == business_id,
+            Service.is_active == True,
+            Service.buffer_configured.is_(True),
+        ))
         services = result.scalars().all()
         return [
             {
@@ -86,22 +131,104 @@ async def get_business(business_id: int) -> Dict:
             "timezone": business.timezone or "America/Santo_Domingo",
         }
 
+
+async def get_business_today(business_id: int) -> date_type:
+    info = await get_business(business_id)
+    return datetime.now(business_zone(info.get("timezone"))).date()
+
+
+async def get_business_booking_block_reason(business_id: int) -> Optional[str]:
+    from app.services import appointment_capacity
+
+    async with AsyncSessionLocal() as db:
+        business = await db.get(Business, business_id)
+        if business is None:
+            return None
+        try:
+            await appointment_capacity.ensure_business_booking_enabled(
+                db, business.owner_id, business.id
+            )
+        except appointment_capacity.AppointmentCapacityError as exc:
+            return exc.detail
+    return None
+
 async def get_business_by_phone_id(phone_id: str) -> Dict:
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Business).filter(Business.whatsapp_phone_number_id == phone_id))
-        business = result.scalars().first()
-        if not business:
+        binding = await db.scalar(
+            select(OwnerWhatsAppBinding)
+            .join(Owner, Owner.id == OwnerWhatsAppBinding.owner_id)
+            .where(
+                OwnerWhatsAppBinding.phone_number_id == phone_id,
+                Owner.is_active.is_(True),
+            )
+        )
+        if binding is None:
             return {}
-        return {"id": business.id, "name": business.name, "address": business.address}
+        businesses = (await db.scalars(
+            select(Business)
+            .where(Business.owner_id == binding.owner_id, Business.is_active.is_(True))
+            .order_by(Business.id)
+        )).all()
+        return {
+            "owner_id": binding.owner_id,
+            "binding_version": binding.version,
+            "businesses": [
+                {
+                    "id": business.id,
+                    "name": business.name,
+                    "address": business.address,
+                    "is_active": True,
+                }
+                for business in businesses
+            ],
+        }
 
 
-def _parse_target_date(date_value: str) -> date_type:
-    try:
-        if len(date_value) == 10:
-            return date_type.fromisoformat(date_value)
-        return datetime.fromisoformat(date_value.replace("Z", "+00:00")).date()
-    except Exception:
-        return datetime.now(timezone.utc).date()
+async def get_owner_whatsapp_selection(owner_id: int, phone_number: str) -> Dict | None:
+    phone_number = normalize_channel_phone(phone_number)
+    async with AsyncSessionLocal() as db:
+        row = await db.scalar(
+            select(OwnerWhatsAppConversationState).where(
+                OwnerWhatsAppConversationState.owner_id == owner_id,
+                OwnerWhatsAppConversationState.phone_number == phone_number,
+            )
+        )
+        if row is None:
+            return None
+        return {
+            "selected_business_id": row.selected_business_id,
+            "binding_version": row.binding_version,
+        }
+
+
+async def save_owner_whatsapp_selection(
+    owner_id: int,
+    phone_number: str,
+    selected_business_id: int,
+    binding_version: int,
+) -> None:
+    phone_number = normalize_channel_phone(phone_number)
+    statement = pg_insert(OwnerWhatsAppConversationState).values(
+        owner_id=owner_id,
+        phone_number=phone_number,
+        selected_business_id=selected_business_id,
+        binding_version=binding_version,
+    )
+    statement = statement.on_conflict_do_update(
+        constraint="uq_owner_whatsapp_conversation_sender",
+        set_={
+            "selected_business_id": statement.excluded.selected_business_id,
+            "binding_version": statement.excluded.binding_version,
+            "updated_at": func.now(),
+        },
+    )
+    async with AsyncSessionLocal() as db:
+        await db.execute(statement)
+        await db.commit()
+
+
+def _parse_target_date(date_value: str, timezone_name: str = "UTC") -> date_type:
+    return parse_date_in_zone(date_value, timezone_name)
 
 
 def _schedule_day_from_date(value: date_type) -> int:
@@ -110,8 +237,10 @@ def _schedule_day_from_date(value: date_type) -> int:
     return (value.weekday() + 1) % 7
 
 
-def _utc_datetime(day: date_type, value: time) -> datetime:
-    return datetime.combine(day, value).replace(tzinfo=timezone.utc)
+def _utc_datetime(day: date_type, value: time, tz=timezone.utc) -> datetime:
+    if tz is timezone.utc:
+        return datetime.combine(day, value).replace(tzinfo=timezone.utc)
+    return local_wall_time_to_utc(day, value, tz)
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -120,8 +249,34 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
-async def get_availability(business_id: int, service_id: int, date: str, preferred_time: Optional[str] = None) -> Dict:
-    async with AsyncSessionLocal() as db:
+@asynccontextmanager
+async def _availability_session(existing: Optional[AsyncSession]):
+    if existing is not None:
+        yield existing
+    else:
+        async with AsyncSessionLocal() as session:
+            yield session
+
+
+async def get_availability(
+    business_id: int,
+    service_id: int,
+    date: str,
+    preferred_time: Optional[str] = None,
+    *,
+    db: Optional[AsyncSession] = None,
+) -> Dict:
+    from app.services import appointment_capacity
+
+    async with _availability_session(db) as db:
+        business = (await db.execute(select(Business).filter(Business.id == business_id))).scalars().first()
+        if not business:
+            return {"available_slots": []}
+        try:
+            await appointment_capacity.ensure_business_booking_enabled(db, business.owner_id, business_id)
+        except appointment_capacity.AppointmentCapacityError as exc:
+            return {"available_slots": [], "error": exc.reason, "detail": exc.detail}
+        zone = business_zone(getattr(business, "timezone", None))
         result = await db.execute(
             select(Service).filter(
                 Service.id == service_id,
@@ -132,10 +287,21 @@ async def get_availability(business_id: int, service_id: int, date: str, preferr
         service = result.scalars().first()
         if not service:
             return {"available_slots": []}
+        if not service.buffer_configured:
+            return {
+                "available_slots": [],
+                "error": "service_buffer_configuration_required",
+                "detail": "El dueño debe elegir el tiempo de preparación de este servicio antes de ofrecer horarios.",
+            }
 
-        target_date = _parse_target_date(date)
-        day_start = _utc_datetime(target_date, time(0, 0))
-        day_end = _utc_datetime(target_date, time(23, 59, 59))
+        target_date = _parse_target_date(date, zone.key)
+        day_start, day_end = local_day_bounds(target_date, zone)
+        try:
+            await appointment_capacity.assert_no_unverified_legacy_day(
+                db, business.owner_id, business_id, day_start, day_end
+            )
+        except appointment_capacity.AppointmentCapacityError as exc:
+            return {"available_slots": [], "error": exc.reason, "detail": exc.detail}
 
         schedule_day = _schedule_day_from_date(target_date)
         result = await db.execute(
@@ -155,7 +321,8 @@ async def get_availability(business_id: int, service_id: int, date: str, preferr
                 if rule.is_available and rule.start_time < rule.end_time
             ]
         else:
-            base_ranges = [(time(9, 0), time(18, 0))]
+            # An absent weekly rule means "not configured", never implicit 09:00–18:00.
+            base_ranges = []
 
         result = await db.execute(
             select(ScheduleException).filter(
@@ -179,31 +346,54 @@ async def get_availability(business_id: int, service_id: int, date: str, preferr
         )
 
         if not open_time_ranges:
-            return {"available_slots": []}
+            if not day_rules and not day_exceptions:
+                return {
+                    "available_slots": [],
+                    "error": "schedule_not_configured",
+                    "detail": "El negocio no configuró un horario semanal para el día seleccionado.",
+                }
+            return {
+                "available_slots": [],
+                "error": "business_closed",
+                "detail": "El negocio no atiende en la fecha seleccionada.",
+            }
 
         open_datetime_ranges = [
-            (_utc_datetime(target_date, start), _utc_datetime(target_date, end))
+            (_utc_datetime(target_date, start, zone), _utc_datetime(target_date, end, zone))
             for start, end in open_time_ranges
         ]
 
         blocked_datetime_ranges = []
+        owner = await db.get(Owner, business.owner_id)
+        travel_minutes = int(owner.travel_minutes or 0) if owner is not None else 0
 
         result = await db.execute(
-            select(Appointment, Service.duration_minutes, Service.buffer_minutes)
+            select(
+                Appointment,
+                Appointment.business_id,
+                Service.duration_minutes,
+                Service.buffer_minutes,
+                AppointmentOccupancy.end_at,
+            )
             .join(Service, Appointment.service_id == Service.id)
+            .join(Business, Business.id == Appointment.business_id)
+            .outerjoin(AppointmentOccupancy, AppointmentOccupancy.appointment_id == Appointment.id)
             .filter(
-                Appointment.business_id == business_id,
-                Appointment.status.in_(["P", "C"]),
-                Appointment.date >= day_start,
-                Appointment.date <= day_end,
+                Business.owner_id == business.owner_id,
+                Appointment.status.in_(["P", "C", "pending", "confirmed"]),
+                Appointment.date >= day_start - timedelta(days=1, minutes=travel_minutes),
+                Appointment.date < day_end + timedelta(minutes=travel_minutes),
             )
         )
-        for appointment, duration_minutes, buffer_minutes in result.all():
+        for appointment, appointment_business_id, duration_minutes, buffer_minutes, occupied_end in result.all():
             start_at = _as_utc(appointment.date)
-            end_at = start_at + timedelta(
+            end_at = _as_utc(occupied_end) if occupied_end else start_at + timedelta(
                 minutes=int(duration_minutes) + int(buffer_minutes or 0)
             )
-            blocked_datetime_ranges.append((start_at, end_at))
+            margin = timedelta(minutes=travel_minutes if appointment_business_id != business_id else 0)
+            blocked_start, blocked_end = start_at - margin, end_at + margin
+            if blocked_start < day_end and blocked_end > day_start:
+                blocked_datetime_ranges.append((max(blocked_start, day_start), min(blocked_end, day_end)))
 
         result = await db.execute(
             select(TimeBlock).filter(
@@ -224,8 +414,25 @@ async def get_availability(business_id: int, service_id: int, date: str, preferr
             duration_minutes=service.duration_minutes,
             buffer_minutes=getattr(service, "buffer_minutes", 0) or 0,
             preferred_time=preferred_time,
+            step_minutes=int(business.appointment_start_increment_minutes or 15),
+            display_timezone=zone,
         )
-        return {"available_slots": _filter_past_slots(slots)}
+        now = datetime.now(timezone.utc)
+        minimum_at = (
+            now + timedelta(minutes=int(business.min_booking_notice_minutes))
+            if business.min_booking_notice_minutes is not None else None
+        )
+        maximum_at = (
+            now + timedelta(days=int(business.max_booking_advance_days))
+            if business.max_booking_advance_days is not None else None
+        )
+        filtered = _filter_past_slots(slots, now)
+        filtered = [
+            slot for slot in filtered
+            if (minimum_at is None or _as_utc(datetime.fromisoformat(slot["start_datetime"].replace("Z", "+00:00"))) >= minimum_at)
+            and (maximum_at is None or _as_utc(datetime.fromisoformat(slot["start_datetime"].replace("Z", "+00:00"))) <= maximum_at)
+        ]
+        return {"available_slots": filtered}
 
 async def get_next_available_days(
     business_id: int,
@@ -286,39 +493,73 @@ async def get_available_days_in_range(
 
 async def create_appointment(appointment_data: Dict) -> Dict:
     from sqlalchemy.exc import IntegrityError
-    from sqlalchemy import text as sa_text
+    from app.services import appointment_capacity, inbound_events
 
     async with AsyncSessionLocal() as db:
-        await db.execute(sa_text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-        start_at = datetime.fromisoformat(appointment_data["start_at"].replace("Z", "+00:00"))
-        appointment = Appointment(
-            business_id=appointment_data["business"],
-            customer_id=appointment_data["customer"],
-            service_id=appointment_data["service"],
-            date=start_at,
-            status="C",
-        )
-        db.add(appointment)
         try:
+            business = await db.get(Business, int(appointment_data["business"]))
+            if business is None:
+                return {"error": "business_not_found"}
+            event_row, previous = await inbound_events.mutation_result(db, "create_appointment")
+            if previous is not None:
+                if event_row.business_id != business.id:
+                    raise ValueError("WhatsApp event business changed")
+                return previous
+            appointment = await appointment_capacity.create_appointment(
+                db,
+                owner_id=business.owner_id,
+                business_id=business.id,
+                customer_id=int(appointment_data["customer"]),
+                service_id=int(appointment_data["service"]),
+                start_at=datetime.fromisoformat(appointment_data["start_at"].replace("Z", "+00:00")),
+                status="C",
+            )
+            result = {
+                "id": appointment.id,
+                "business_id": business.id,
+                "business_name": business.name,
+                "service_name_snapshot": appointment.service_name_snapshot,
+                "location_address_snapshot": appointment.location_address_snapshot,
+                "date": appointment.date.isoformat(),
+            }
+            inbound_events.save_mutation(event_row, "create_appointment", result)
             await db.commit()
+        except appointment_capacity.AppointmentCapacityError as exc:
+            await db.rollback()
+            return {"error": exc.reason, "detail": exc.detail}
         except IntegrityError:
             await db.rollback()
             return {"error": "slot_conflict"}
-        return {"id": appointment.id}
+        return result
+
+
+async def get_appointment_confirmation(appointment_id: int, business_id: int) -> Dict:
+    """Read only the appointment and location facts persisted at booking time."""
+    async with AsyncSessionLocal() as db:
+        row = (await db.execute(
+            select(Appointment, Business)
+            .join(Business, Business.id == Appointment.business_id)
+            .where(Appointment.id == appointment_id, Appointment.business_id == business_id)
+        )).first()
+        if row is None:
+            return {}
+        appointment, business = row
+        return {
+            "id": appointment.id,
+            "business_id": business.id,
+            "business_name": business.name,
+            "service_name_snapshot": appointment.service_name_snapshot,
+            "location_address_snapshot": appointment.location_address_snapshot,
+            "date": appointment.date.isoformat(),
+        }
 
 def _upcoming_now() -> datetime:
-    """Reloj operativo del negocio estampado como UTC (convenio wall-clock-as-UTC).
-
-    El almacenamiento de citas guarda la hora local del negocio como si fuera UTC
-    (_utc_datetime), por lo que "próximas" debe compararse contra el reloj local del
-    negocio estampado de la misma forma — no contra datetime.now() naive del servidor
-    (en Railway/UTC eso excluía las citas del día desde 4 horas antes de ocurrir).
-    """
-    return datetime.now(DEFAULT_OPERATIONAL_TZ).replace(tzinfo=timezone.utc)
+    """Return the current real UTC instant used to compare stored instants."""
+    return datetime.now(timezone.utc)
 
 
 def _filter_past_slots(slots: List[Dict], now: Optional[datetime] = None) -> List[Dict]:
-    """Excluye slots cuya hora (wall-clock estampado como UTC) ya pasó."""
+    """Exclude slots whose UTC instant has passed."""
     now = now or _upcoming_now()
     kept = []
     for slot in slots:
@@ -335,7 +576,12 @@ def _filter_past_slots(slots: List[Dict], now: Optional[datetime] = None) -> Lis
 
 async def get_customer_appointments(customer_id: int, upcoming: bool = False) -> List[Dict]:
     async with AsyncSessionLocal() as db:
-        query = select(Appointment, Service).join(Service, Appointment.service_id == Service.id).filter(Appointment.customer_id == customer_id)
+        query = (
+            select(Appointment, Service, Business)
+            .join(Service, Appointment.service_id == Service.id)
+            .join(Business, Appointment.business_id == Business.id)
+            .filter(Appointment.customer_id == customer_id)
+        )
 
         if upcoming:
             query = query.filter(Appointment.date >= _upcoming_now(), Appointment.status.in_(["P", "C"]))
@@ -343,15 +589,18 @@ async def get_customer_appointments(customer_id: int, upcoming: bool = False) ->
         result = await db.execute(query.order_by(Appointment.date.asc()))
         
         appointments = []
-        for appt, service in result.all():
+        for appt, service, business in result.all():
             appointments.append({
                 "id": appt.id,
                 "service_id": appt.service_id,
                 "service": appt.service_id,
-                "service_name": service.name,
-                "date": appt.date.strftime("%Y-%m-%d"),
-                "time": appt.date.strftime("%I:%M %p").lstrip('0'),
+                "service_name": appt.service_name_snapshot or "Términos del servicio no comprobados",
+                "date": appt.date.astimezone(business_zone(business.timezone)).strftime("%Y-%m-%d"),
+                "time": appt.date.astimezone(business_zone(business.timezone)).strftime("%I:%M %p").lstrip('0'),
                 "start_at": appt.date.isoformat(),
+                "business_timezone": business.timezone or "America/Santo_Domingo",
+                "business_name": business.name,
+                "location_address_snapshot": appt.location_address_snapshot,
                 "status": appt.status
             })
         return appointments
@@ -361,8 +610,9 @@ async def get_customer_appointment(appointment_id: int, customer_id: int) -> Opt
     """Una cita del cliente con nombre de servicio (para cancelar/modificar por callback)."""
     async with AsyncSessionLocal() as db:
         result = await db.execute(
-            select(Appointment, Service)
+            select(Appointment, Service, Business)
             .join(Service, Appointment.service_id == Service.id)
+            .join(Business, Appointment.business_id == Business.id)
             .filter(
                 Appointment.id == appointment_id,
                 Appointment.customer_id == customer_id,
@@ -372,12 +622,15 @@ async def get_customer_appointment(appointment_id: int, customer_id: int) -> Opt
         row = result.first()
         if not row:
             return None
-        appt, service = row
+        appt, service, business = row
         return {
             "id": appt.id,
             "service_id": appt.service_id,
-            "service_name": service.name,
+            "service_name": appt.service_name_snapshot or "Términos del servicio no comprobados",
             "start_at": appt.date.isoformat(),
+            "business_timezone": business.timezone or "America/Santo_Domingo",
+            "business_name": business.name,
+            "location_address_snapshot": appt.location_address_snapshot,
             "status": appt.status,
         }
 
@@ -410,23 +663,73 @@ async def get_customer_preferred_time_hhmm(customer_id: int) -> Optional[str]:
         return best
 
 async def update_appointment(appointment_id: int, update_data: Dict) -> Dict:
+    from sqlalchemy.exc import IntegrityError
+    from app.services import appointment_capacity, inbound_events
+
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Appointment).filter(Appointment.id == appointment_id))
-        appointment = result.scalars().first()
-        if appointment:
-            start_at = datetime.fromisoformat(update_data["start_at"].replace('Z', '+00:00'))
-            appointment.date = start_at
-            await db.commit()
-            return {"id": appointment.id, "date": appointment.date.isoformat()}
+        result = await db.execute(
+            select(Appointment, Business)
+            .join(Business, Business.id == Appointment.business_id)
+            .filter(Appointment.id == appointment_id)
+        )
+        row = result.first()
+        if row:
+            appointment, business = row
+            try:
+                event_row, previous = await inbound_events.mutation_result(db, "update_appointment")
+                if previous is not None:
+                    if event_row.business_id != business.id or previous.get("id") != appointment_id:
+                        raise ValueError("WhatsApp event mutation target changed")
+                    return previous
+                appointment = await appointment_capacity.update_appointment(
+                    db,
+                    owner_id=business.owner_id,
+                    business_id=business.id,
+                    appointment_id=appointment_id,
+                    start_at=datetime.fromisoformat(update_data["start_at"].replace('Z', '+00:00')),
+                )
+                result = {"id": appointment.id, "date": appointment.date.isoformat()}
+                inbound_events.save_mutation(event_row, "update_appointment", result)
+                await db.commit()
+            except appointment_capacity.AppointmentCapacityError as exc:
+                await db.rollback()
+                return {"error": exc.reason, "detail": exc.detail}
+            except IntegrityError:
+                await db.rollback()
+                return {"error": "slot_conflict"}
+            return result
         return {}
 
-async def cancel_appointment(appointment_id: int, notes: Optional[str] = None) -> bool:
+async def cancel_appointment(
+    appointment_id: int,
+    notes: Optional[str] = None,
+    *,
+    actor_source: str = "customer_channel",
+) -> bool:
+    from app.services import appointment_capacity, inbound_events
+
     async with AsyncSessionLocal() as db:
-        result = await db.execute(select(Appointment).filter(Appointment.id == appointment_id))
-        appointment = result.scalars().first()
-        if appointment:
-            appointment.status = "A" # Canceled
-            # If we had a notes field in the model, we could save it here
+        result = await db.execute(
+            select(Appointment, Business)
+            .join(Business, Business.id == Appointment.business_id)
+            .filter(Appointment.id == appointment_id)
+        )
+        row = result.first()
+        if row:
+            appointment, business = row
+            event_row, previous = await inbound_events.mutation_result(db, "cancel_appointment")
+            if previous is not None:
+                if event_row.business_id != business.id or previous.get("id") != appointment_id:
+                    raise ValueError("WhatsApp event mutation target changed")
+                return bool(previous.get("cancelled"))
+            await appointment_capacity.cancel_appointment(
+                db,
+                owner_id=business.owner_id,
+                business_id=business.id,
+                appointment_id=appointment_id,
+                actor_source=actor_source,
+            )
+            inbound_events.save_mutation(event_row, "cancel_appointment", {"id": appointment_id, "cancelled": True})
             await db.commit()
             return True
         return False
@@ -478,19 +781,37 @@ async def get_appointment_for_owner(appointment_id: int, business_id: int) -> Op
 
 
 async def mark_appointment_done(appointment_id: int, business_id: int) -> bool:
-    """Mark appointment as completed (D). Only valid from P or C status."""
+    """Mark a finished appointment as complete through the shared capacity transaction."""
+    from app.services import appointment_capacity
+
     async with AsyncSessionLocal() as db:
         result = await db.execute(
-            select(Appointment).filter(
+            select(Appointment, Business)
+            .join(Business, Business.id == Appointment.business_id)
+            .filter(
                 Appointment.id == appointment_id,
                 Appointment.business_id == business_id,
             )
         )
-        appt = result.scalars().first()
-        if not appt or appt.status not in ("P", "C"):
+        row = result.first()
+        if not row:
             return False
-        appt.status = "D"
-        await db.commit()
+        appt, business = row
+        if appt.status not in ("P", "C"):
+            return False
+        try:
+            await appointment_capacity.update_appointment(
+                db,
+                owner_id=business.owner_id,
+                business_id=business.id,
+                appointment_id=appt.id,
+                status="D",
+                actor_source="owner_telegram",
+            )
+            await db.commit()
+        except appointment_capacity.AppointmentCapacityError:
+            await db.rollback()
+            return False
         return True
 
 

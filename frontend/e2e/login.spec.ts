@@ -20,7 +20,6 @@ const mockBusiness = {
   owner_id: 1,
   name: 'Negocio E2E',
   phone_number: '+18090000000',
-  category: 'barbershop',
   is_active: true,
   daily_notification_enabled: true,
   created_at: '2026-01-01T00:00:00Z',
@@ -56,7 +55,39 @@ test.describe('Autenticación (API mockeada)', () => {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify([mockBusiness]),
+          body: JSON.stringify({
+            items: [mockBusiness],
+            total: 1,
+            offset: 0,
+            limit: 50,
+          }),
+        })
+        return
+      }
+      if (method === 'GET' && /\/appointments(?:\?.*)?$/.test(u)) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ items: [], total: 0, offset: 0, limit: 50 }),
+        })
+        return
+      }
+      if (method === 'GET' && /\/readiness(?:\?.*)?$/.test(u)) {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            business_active: true,
+            profile_ready: true,
+            catalog_ready: true,
+            schedule_ready: true,
+            travel_ready: true,
+            whatsapp_configured: false,
+            whatsapp_verified: false,
+            whatsapp_blockers: [],
+            ready_for_manual_appointments: true,
+            ready_for_whatsapp_appointments: false,
+          }),
         })
         return
       }

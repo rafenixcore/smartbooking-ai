@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 logger = logging.getLogger(__name__)
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 
 from app.core.database import AsyncSessionLocal
 from app.models import Appointment, Business, Customer, Service
@@ -103,11 +103,11 @@ def _agenda_item(appointment: Appointment, customer: Optional[Customer], service
         "local_time": _local_time(appointment.date, tz),
         "customer_name": (customer.name if customer and customer.name else "Cliente sin nombre"),
         "customer_phone": (customer.phone_number if customer else ""),
-        "service_name": (service.name if service else "Servicio no disponible"),
+        "service_name": appointment.service_name_snapshot or "Términos del servicio no comprobados",
         "service_id": service.id if service else None,
         "status": appointment.status or "P",
         "status_label": status_label(appointment.status),
-        "price": float(service.price or 0) if service else 0.0,
+        "price": float(appointment.price_snapshot) if appointment.price_snapshot is not None else None,
     }
 
 
@@ -117,6 +117,7 @@ async def list_owner_agenda(
     business_id: int,
     target_day: date,
     limit: int = 20,
+    offset: int = 0,
     tz_name: str = _DEFAULT_TZ_NAME,
 ) -> list[dict]:
     tz = _resolve_tz(tz_name)
@@ -135,7 +136,7 @@ async def list_owner_agenda(
                 Appointment.date < end_utc,
             )
             .order_by(Appointment.date.asc())
-            .limit(limit)
+            .offset(offset).limit(limit)
         )
         result = await db.execute(stmt)
         return [_agenda_item(appt, customer, service, tz) for appt, customer, service in result.all()]
@@ -146,6 +147,7 @@ async def list_owner_upcoming(
     owner_id: int,
     business_id: int,
     limit: int = 10,
+    offset: int = 0,
     tz_name: str = _DEFAULT_TZ_NAME,
 ) -> list[dict]:
     tz = _resolve_tz(tz_name)
@@ -164,7 +166,7 @@ async def list_owner_upcoming(
                 Appointment.status.in_(list(ACTIVE_STATUSES)),
             )
             .order_by(Appointment.date.asc())
-            .limit(limit)
+            .offset(offset).limit(limit)
         )
         result = await db.execute(stmt)
         return [_agenda_item(appt, customer, service, tz) for appt, customer, service in result.all()]
@@ -209,19 +211,41 @@ async def get_owner_daily_metrics(
 ) -> dict:
     if not await _assert_owner_business(owner_id, business_id):
         return calculate_daily_metrics([])
-    items = await list_owner_agenda(
-        owner_id=owner_id,
-        business_id=business_id,
-        target_day=target_day,
-        limit=500,
-        tz_name=tz_name,
-    )
-    return calculate_daily_metrics(items)
+    tz = _resolve_tz(tz_name)
+    start_utc, end_utc = _local_day_window(target_day, tz)
+    status = Appointment.status
+    price = func.coalesce(Appointment.price_snapshot, 0)
+    async with AsyncSessionLocal() as db:
+        row = (await db.execute(
+            select(
+                func.count(Appointment.id),
+                func.coalesce(func.sum(case((status == "P", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((status == "C", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((status == "D", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((status == "A", 1), else_=0)), 0),
+                func.coalesce(func.sum(case((status.in_(list(ESTIMATED_REVENUE_STATUSES)), price), else_=0)), 0),
+                func.coalesce(func.sum(case((status == "D", price), else_=0)), 0),
+            ).where(
+                Appointment.business_id == business_id,
+                Appointment.date >= start_utc,
+                Appointment.date < end_utc,
+            )
+        )).one()
+    return {
+        "total_appointments": int(row[0] or 0),
+        "pending": int(row[1] or 0),
+        "confirmed": int(row[2] or 0),
+        "completed": int(row[3] or 0),
+        "cancelled": int(row[4] or 0),
+        "estimated_revenue": float(row[5] or 0),
+        "realized_revenue": float(row[6] or 0),
+    }
 
 
-def format_agenda_response(title: str, items: list[dict]) -> str:
+def format_agenda_response(title: str, items: list[dict], *, offset: int = 0, has_next: bool = False) -> str:
     if not items:
-        return f"{title}\n\nNo hay citas registradas para ese periodo.\n\n9) Volver\n0) Menú principal\nX) Salir"
+        navigation = "7) Citas anteriores\n" if offset > 0 else ""
+        return f"{title}\n\nNo hay citas registradas para ese periodo.\n\n{navigation}9) Volver\n0) Menú principal\nX) Salir"
 
     lines = [title, ""]
     for index, item in enumerate(items, 1):
@@ -232,6 +256,10 @@ def format_agenda_response(title: str, items: list[dict]) -> str:
         )
     lines.append("")
     lines.append("Escribí el número de una cita para ver detalle.")
+    if offset > 0:
+        lines.append("7) Citas anteriores")
+    if has_next:
+        lines.append("8) Más citas")
     lines.append("9) Volver")
     lines.append("0) Menú principal")
     lines.append("X) Salir")

@@ -41,7 +41,7 @@ def _base_mocks(monkeypatch, captured=None):
     monkeypatch.setattr(telegram_inbound.conversation_manager, "get_context", fake_get_context)
     monkeypatch.setattr(telegram_inbound.conversation_manager, "save_message", fake_save_message)
     monkeypatch.setattr(telegram_inbound.conversation_manager, "update_context", fake_update_context)
-    monkeypatch.setattr("app.services.rate_limit_async.consume_daily_quota", fake_quota)
+    monkeypatch.setattr("app.services.shared_usage_limits.consume_daily_quota", fake_quota)
 
 
 def _screen_token(captured):
@@ -71,7 +71,7 @@ async def test_telegram_greeting_sends_main_menu_keyboard(monkeypatch):
     async def fail_nlu(*_a, **_k):
         raise AssertionError("NLU should not run for deterministic menu greeting")
 
-    monkeypatch.setattr(telegram_inbound, "_run_nlu_pipeline", fail_nlu)
+    monkeypatch.setattr(telegram_inbound, "_run_nlu_pipeline", fail_nlu, raising=False)
 
     resp = await telegram_inbound.process_telegram_update({"message": {"text": "hola"}})
 
@@ -103,7 +103,7 @@ async def test_telegram_callback_nav_menu_sends_main_menu_keyboard(monkeypatch):
     async def fail_nlu(*_a, **_k):
         raise AssertionError("Callback nav_menu must be handled by the guided router")
 
-    monkeypatch.setattr(telegram_inbound, "_run_nlu_pipeline", fail_nlu)
+    monkeypatch.setattr(telegram_inbound, "_run_nlu_pipeline", fail_nlu, raising=False)
 
     resp = await telegram_inbound.process_telegram_update({"message": {"text": "nav_menu"}})
 
@@ -131,7 +131,7 @@ async def test_screen_token_rotates_between_consecutive_sends(monkeypatch):
     async def fail_nlu(*_a, **_k):
         raise AssertionError("NLU should not run for deterministic menu greeting")
 
-    monkeypatch.setattr(telegram_inbound, "_run_nlu_pipeline", fail_nlu)
+    monkeypatch.setattr(telegram_inbound, "_run_nlu_pipeline", fail_nlu, raising=False)
 
     await telegram_inbound.process_telegram_update({"message": {"text": "hola"}})
     await telegram_inbound.process_telegram_update({"message": {"text": "hola"}})

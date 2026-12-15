@@ -17,7 +17,7 @@ When existing documentation conflicts, the precedence order is:
 
 SmartBooking AI is multi-tenant by `business_id`. Any backend route, webhook flow, scheduler job, or background action that reads or mutates business data MUST preserve tenant boundaries. Owner-facing REST APIs MUST verify ownership before exposing business, customer, appointment, service, schedule, or channel configuration data.
 
-Channel bindings such as Telegram user links and WhatsApp phone number IDs MUST resolve to a single active business context before any conversational flow can operate.
+Channel bindings such as Telegram user links and WhatsApp phone number IDs MUST resolve to an authorized owner or business scope. When one WhatsApp number serves several businesses of the same owner, the client MUST select one active business before reading its services, customers, availability, or appointments, or executing a business action. The selected business remains the tenant context for that action; cross-business availability checks for the same owner MUST not disclose another business's customer data.
 
 ### III. Deterministic Actions, IA As Interpreter
 
@@ -38,6 +38,8 @@ For the MVP phase, the bot experience MUST prefer guided, numbered flows over op
 
 Direct natural-language shortcuts are allowed only as accelerators into guided flows. After interpreting a shortcut, the system MUST continue with deterministic steps and explicit confirmation.
 
+The appointment-reliability phase in `specs/010-reliable-appointments/` uses guided menus only. IA interpretation and free-text shortcuts are outside that phase, including business, service, date, and time selection; a later spec is required to reintroduce them.
+
 Conversational precedence is:
 
 1. If a flow is active, the active `ConversationState` decides how to interpret the user message.
@@ -45,11 +47,11 @@ Conversational precedence is:
 3. IA is used only after deterministic routing cannot safely classify the message.
 4. Execution remains in handlers and services, never in IA output.
 
-### V. Channel Parity
+### V. Parity Across Active Channels
 
-WhatsApp and Telegram MUST share the same product behavior for booking, checking, modifying, cancelling, business info, menu routing, abuse handling, and fallbacks. Channel-specific clients may differ in delivery mechanics, but business logic MUST remain centralized or intentionally mirrored with tests.
+All active channels MUST share the same product behavior for booking, checking, modifying, cancelling, business info, menu routing, abuse handling, and fallbacks. Channel-specific clients may differ in delivery mechanics, but business logic MUST remain centralized or intentionally mirrored with tests. A paused channel MUST be disabled for inbound and outbound use and MUST NOT be presented as available in product UI. Its adapters and historical data may remain for a later reactivation.
 
-Text-numbered menus are the default cross-channel interface. Interactive buttons are optional enhancements and MUST NOT become required for core flows unless both channels have equivalent fallback behavior.
+Text-numbered menus are the default across active channels. Interactive buttons are optional enhancements and MUST NOT become required for core flows unless every active channel has equivalent fallback behavior.
 
 ### VI. Security, Limits, And Operational Safety
 
@@ -59,7 +61,7 @@ Rate limits and daily usage limits MUST preserve guided-mode availability whenev
 
 Webhook processing and critical mutations MUST be safe under retries and concurrency. Duplicate inbound events MUST NOT create duplicate appointments or repeat destructive actions. Availability MUST be revalidated at the point of booking confirmation.
 
-Date/time behavior MUST use a consistent business timezone. Unless a future spec introduces per-business timezone support, the default operational timezone is `America/Santo_Domingo`.
+Date/time behavior MUST use the business's IANA timezone consistently. `America/Santo_Domingo` remains the default for a business with no configured timezone until phase 010 establishes and migrates an explicit per-business contract.
 
 ### VII. Tests Before Sensitive Changes
 
@@ -71,17 +73,17 @@ For conversational work, tests MUST cover at least:
 - numeric menu options in `idle`,
 - numeric selections inside active flows,
 - explicit confirmation before mutation,
-- WhatsApp/Telegram parity for the changed behavior.
+- Parity across currently active channels for the changed behavior.
 
 ## Project Constraints
 
 - Primary backend: FastAPI, SQLAlchemy async, Alembic, PostgreSQL.
 - Primary frontend: React, Vite, TypeScript, Zustand, React Query, TailwindCSS.
-- Channels: WhatsApp Cloud API and Telegram Bot API.
+- Active channel: WhatsApp Cloud API. Telegram Bot API is paused until a future spec reactivates it.
 - IA provider: OpenAI through the backend NLU service.
 - Local orchestration: Docker Compose with PostgreSQL, backend, frontend build, Nginx, optional ngrok.
 - Main documentation language: Spanish. Technical names, APIs, paths, schemas, commands, and identifiers remain in English when they are source-level concepts.
-- MVP commercial constraint: one active business per owner. Multi-business support requires a future paid-plan spec with usage limits, quotas, and abuse controls before it can be exposed in backend or frontend product flows.
+- Current deployed constraint: one active business per owner. Phase 010 is authorized to specify support for several businesses per owner, with one owner as the sole service provider, shared owner availability across those businesses, tenant isolation, and abuse controls. A paid plan and payment method are separate, deferred product work and are not a prerequisite for multi-business support. No fixed commercial maximum number of businesses is imposed in phase 010.
 
 ## Development Workflow
 
@@ -114,4 +116,6 @@ Versioning follows semantic intent:
 - MINOR: new principles or workflow gates.
 - PATCH: wording clarifications that do not change requirements.
 
-**Version**: 1.0.1 | **Ratified**: 2026-04-29 | **Last Amended**: 2026-04-29
+**Amendment 2026-11-19:** The owner explicitly chose multi-business scheduling now and deferred payment. This changes the prior paid-plan prerequisite and single-business MVP boundary. Affected artifacts: `specs/010-reliable-appointments/`, `specs/000-project-baseline/` (describes the current implementation), `specs/009-whatsapp-platform-admin/` (current phone-ID routing), and `docs/BANCO_DECISIONES_CITAS_2026-11-18.md`. Migration impact: phase 010 must replace the one-business creation guard, define an owner-level WhatsApp binding and business selection, preserve per-business tenant data, and migrate historical time conventions only after classification. This amendment does not claim those changes are implemented.
+
+**Version**: 2.0.0 | **Ratified**: 2026-04-29 | **Last Amended**: 2026-11-19

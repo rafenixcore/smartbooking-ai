@@ -42,7 +42,12 @@ class ConversationManager:
         """
         if context.get("customer_id"):
             return context
-        cust = await db_service.get_customer_by_channel(business_id, phone_number)
+        try:
+            cust = await db_service.get_customer_by_channel(business_id, phone_number)
+        except db_service.DuplicateCustomerMatchError:
+            # Do not hydrate an arbitrary row. The booking/name-capture flow will
+            # ask the customer to contact the business until the owner resolves it.
+            return context
         if not cust or not cust.get("id"):
             return context
         context = dict(context)

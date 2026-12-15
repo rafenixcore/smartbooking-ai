@@ -21,7 +21,7 @@ curl -H "Authorization: Bearer <access_token>" \
 Respuesta esperada:
 
 ```text
-Panel rápido - Barbería Excelencia
+Panel rápido - Mi negocio
 
 1) Agenda de hoy
 2) Agenda de mañana

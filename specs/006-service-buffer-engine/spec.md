@@ -18,18 +18,19 @@ duration_delta = timedelta(minutes=duration_minutes)
 end_cursor = cursor + duration_delta  # sin buffer
 ```
 
-Esto significa que si un corte dura 30 minutos, el siguiente cliente puede ser agendado a los 30 minutos exactos — el barbero no tiene tiempo de limpieza ni descanso entre citas.
+Esto significa que si un servicio dura 30 minutos, la siguiente cita puede empezar al terminarlo, sin tiempo de limpieza ni descanso entre citas.
 
 **Ejemplo actual (sin buffer):**
 ```
-9:00 AM → Corte (30 min) → termina 9:30 AM
+9:00 AM → Servicio A (30 min) → termina 9:30 AM
 9:30 AM → siguiente cliente disponible ← sin margen
 ```
 
 **Ejemplo correcto (con buffer de 10 min):**
 ```
-9:00 AM → Corte (30 min + 10 min buffer) → bloquea hasta 9:40 AM
-9:40 AM → siguiente cliente disponible ✓
+9:00 AM → Servicio A (30 min + 10 min buffer) → bloquea hasta 9:40 AM
+Con incremento de 10 min → siguiente inicio 9:40 AM ✓
+Con incremento inicial de 15 min → siguiente inicio ofrecido 9:45 AM ✓
 ```
 
 ## Cambio en el Modelo
@@ -144,7 +145,7 @@ buffer_minutes: int = 0
 ## Acceptance Tests
 
 - Servicio con `duration=30, buffer=0` → slots cada `TIME_STEP_MINUTES` (comportamiento actual sin cambio).
-- Servicio con `duration=30, buffer=10` → cita a 9:00 AM bloquea hasta 9:40 AM → siguiente slot disponible a 9:40 AM.
+- Servicio con `duration=30, buffer=10` → cita a 9:00 AM bloquea hasta 9:40 AM. El siguiente inicio depende del incremento por negocio: con 10 minutos se ofrece 9:40 AM; con el valor inicial de 15 minutos se ofrece 9:45 AM.
 - Cita existente con `duration=30, buffer=10` → bloquea 40 minutos al calcular disponibilidad.
 - Panel web muestra campo "Tiempo de preparación" editable en formulario de servicio.
 - `buffer_minutes = 120` con `duration = 360` → rechazado por validación (supera 480 min).

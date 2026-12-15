@@ -41,7 +41,7 @@ class Config:
         """Punto único de lectura del interruptor de IA: flag de negocio y credencial ambos requeridos."""
         return self.AI_ENABLED and bool(self.OPENAI_API_KEY)
 
-    # Redis eliminado en fase 4 del MVP: los rate limits viven en memoria/archivo
+    # Redis no está configurado; límites operativos persistidos en PostgreSQL
     CONVERSATION_TTL = 3600  # 1 hora en segundos
 
     # Django API
@@ -91,7 +91,6 @@ class Config:
     CONFIDENCE_THRESHOLD = 0.7  # Umbral de confianza para procesar intent
 
     # Rate limiting
-    RATE_LIMIT_PER_MINUTE = 10  # Máximo 10 mensajes por minuto por usuario
     TG_DAILY_TOTAL_LIMIT = _int_env("TG_DAILY_TOTAL_LIMIT", 40)
     TG_DAILY_AI_LIMIT = _int_env("TG_DAILY_AI_LIMIT", 12)
     # true = sin cuota diaria (Telegram/WhatsApp) ni tope HTTP por IP (pruebas locales)

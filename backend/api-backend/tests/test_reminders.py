@@ -1,7 +1,8 @@
-"""Recordatorios de citas: ventanas de 24h y 2h (convenio wall-clock-as-UTC)."""
+"""Recordatorio único de cita alrededor de 24h (convenio wall-clock-as-UTC)."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+import pytest
 
 from app.services import background_tasks
 from app.services import db_service
@@ -10,16 +11,25 @@ from app.services import db_service
 NOW = datetime(2026, 8, 29, 10, 0, tzinfo=timezone.utc)
 
 
-def test_reminder_windows_24h_and_2h():
+def test_reminder_window_is_around_24_hours():
     w = background_tasks._reminder_windows(NOW)
     assert w["start_24h"] == NOW + timedelta(hours=23, minutes=45)
     assert w["end_24h"] == NOW + timedelta(hours=24, minutes=15)
-    assert w["start_2h"] == NOW + timedelta(hours=1, minutes=45)
-    assert w["end_2h"] == NOW + timedelta(hours=2, minutes=15)
+    assert set(w) == {"start_24h", "end_24h"}
+
+
+def test_reminder_query_excludes_suspended_business(monkeypatch):
+    session = FakeSession([])
+    monkeypatch.setattr(background_tasks.db_service, "_upcoming_now", lambda: NOW)
+    monkeypatch.setattr(background_tasks, "AsyncSessionLocal", lambda: session)
+    asyncio.run(background_tasks.process_appointment_reminders())
+
+    where_clause = str(session.executed[0].whereclause)
+    assert "businesses.is_active" in where_clause
 
 
 class _Row:
-    def __init__(self, appt_id=5, status="C", reminder_24h=False, reminder_2h=False, tg="tg:12345", service="Corte", date=None):
+    def __init__(self, appt_id=5, status="C", reminder_24h=False, reminder_2h=False, tg="tg:12345", service="Servicio de ejemplo", date=None):
         self.appointment = SimpleNamespace(
             id=appt_id, business_id=1, customer_id=7, service_id=1,
             date=date if date is not None else NOW + timedelta(hours=23, minutes=50),  # default: dentro de la ventana 24h
@@ -27,7 +37,7 @@ class _Row:
         )
         self.customer = SimpleNamespace(phone_number=tg)
         self.service = SimpleNamespace(name=service)
-        self.business = SimpleNamespace(name="Barbería La Excelencia", address="Calle 1")
+        self.business = SimpleNamespace(name="Negocio Demo", address="Calle 1")
 
 
 class FakeResult:
@@ -88,6 +98,7 @@ class FakeSession:
 def _run(rows, monkeypatch):
     sent = []
     session = FakeSession(rows)
+    monkeypatch.setattr(background_tasks.config, "TELEGRAM_ENABLED", True, raising=False)
 
     async def fake_send(chat_id, message, **kwargs):
         sent.append((chat_id, message))
@@ -105,16 +116,19 @@ def test_sends_24h_reminder_to_tg_chat(monkeypatch):
     assert len(sent) == 1
     chat_id, message = sent[0]
     assert chat_id == "12345"
-    assert "Barbería La Excelencia" in message
-    assert "Corte" in message
+    assert "Negocio Demo" in message
+    assert "Servicio de ejemplo" in message
     assert session.committed is True
 
 
 def test_marks_flag_only_on_successful_send(monkeypatch):
     row = _Row()
+    row.appointment.reminder_version = 3
+    row.appointment.reminder_sent_version = 2
     sent, session = _run([row], monkeypatch)
     assert sent and session.committed is True
     assert row.appointment.reminder_24h_sent is True
+    assert row.appointment.reminder_sent_version == 3
 
 
 def test_first_send_failure_does_not_break_second(monkeypatch):
@@ -130,6 +144,7 @@ def test_first_send_failure_does_not_break_second(monkeypatch):
         return {"ok": True}
 
     monkeypatch.setattr(background_tasks.db_service, "_upcoming_now", lambda: NOW)
+    monkeypatch.setattr(background_tasks.config, "TELEGRAM_ENABLED", True, raising=False)
     monkeypatch.setattr(background_tasks.telegram_client, "send_text_message", fake_send)
     monkeypatch.setattr(background_tasks, "AsyncSessionLocal", lambda: session)
     monkeypatch.setattr(background_tasks.logger, "exception", lambda *a, **k: None)
@@ -167,19 +182,8 @@ def test_non_tg_phone_is_skipped(monkeypatch):
     assert session.committed is False
 
 
-def test_sends_2h_reminder_and_marks_flag(monkeypatch):
-    row = _Row(date=NOW + timedelta(hours=1, minutes=50))  # dentro de la ventana 2h
-    sent, session = _run([[], [row]], monkeypatch)
-    assert len(sent) == 1
-    chat_id, message = sent[0]
-    assert chat_id == "12345"
-    assert "Barbería La Excelencia" in message
-    assert row.appointment.reminder_2h_sent is True
-    assert session.committed is True
-
-
-def test_query_filters_windows_and_unset_flags(monkeypatch):
-    from sqlalchemy.sql.elements import BindParameter, False_, True_
+def test_query_filters_24_hour_window_and_unsent_version(monkeypatch):
+    from sqlalchemy.sql.elements import BindParameter
 
     session = FakeSession([])
 
@@ -199,10 +203,6 @@ def test_query_filters_windows_and_unset_flags(monkeypatch):
                 yield from value
             else:
                 yield value
-        elif isinstance(clause, False_):
-            yield False
-        elif isinstance(clause, True_):
-            yield True
         elif hasattr(clause, "get_children"):
             for c in clause.get_children():
                 yield from _walk(c)
@@ -210,13 +210,8 @@ def test_query_filters_windows_and_unset_flags(monkeypatch):
     values = list(_walk(session.executed[0].whereclause))
     assert NOW + timedelta(hours=23, minutes=45) in values
     assert NOW + timedelta(hours=24, minutes=15) in values
-    assert False in values  # filtro flag == False (solo citas sin recordatorio previo)
-
-    # La pasada 2h tiene sus propios bordes de ventana.
-    values_2h = list(_walk(session.executed[1].whereclause))
-    assert NOW + timedelta(hours=1, minutes=45) in values_2h
-    assert NOW + timedelta(hours=2, minutes=15) in values_2h
-    assert False in values_2h
+    assert "reminder_sent_version" in str(session.executed[0].whereclause)
+    assert len(session.executed) == 1
 
 
 # ── Recordatorios WhatsApp (canal principal del producto) ────────────────────
@@ -257,9 +252,9 @@ def test_sends_whatsapp_template_reminder_to_e164_phone(monkeypatch):
     assert kw["template_name"] == "appointment_reminder"
     assert kw["language_code"] == "es"
     assert kw["body_parameters"][0] == ""  # nombre del cliente (aún sin nombre)
-    assert kw["body_parameters"][1] == "Corte"
+    assert kw["body_parameters"][1] == "Servicio de ejemplo"
     assert kw["body_parameters"][3] == "9:50 AM"
-    assert kw["body_parameters"][4] == "Barbería La Excelencia"
+    assert kw["body_parameters"][4] == "Negocio Demo"
     assert kw["button_payloads"] == {
         0: "reminder_ack_5",
         1: "modify_appt_5",
@@ -273,6 +268,17 @@ def test_skips_whatsapp_when_business_has_no_waba(monkeypatch):
 
     assert sent == []
     assert session.committed is False
+
+
+def test_paused_telegram_reminders_are_not_sent(monkeypatch):
+    async def fail_if_sent(**_kwargs):
+        raise AssertionError("Telegram must remain paused")
+
+    monkeypatch.setattr(background_tasks.config, "TELEGRAM_ENABLED", False, raising=False)
+    monkeypatch.setattr(background_tasks.telegram_client, "send_text_message", fail_if_sent)
+    sent, _session = _run_wa([_WaRow(tg="tg:telegram-chat-123")], monkeypatch)
+
+    assert sent == []
 
 
 def test_whatsapp_send_failure_does_not_mark_flag(monkeypatch):
@@ -310,17 +316,6 @@ def test_whatsapp_unregistered_number_marks_flag(monkeypatch):
 
     # Nunca llegará: marcar el flag evita el reintento eterno cada 15 min.
     assert row.appointment.reminder_24h_sent is True
-    assert session.committed is True
-
-
-def test_whatsapp_2h_reminder_marks_2h_flag(monkeypatch):
-    row = _WaRow(tg="18095550000", date=NOW + timedelta(hours=1, minutes=50))
-
-    sent, session = _run_wa([[], [row]], monkeypatch)
-
-    assert len(sent) == 1
-    assert sent[0]["button_payloads"][0] == f"reminder_ack_{row.appointment.id}"
-    assert row.appointment.reminder_2h_sent is True
     assert session.committed is True
 
 

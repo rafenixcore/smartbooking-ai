@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -145,6 +145,12 @@ def route_owner_command(message_text: str, context: dict) -> OwnerRouteDecision:
 
     current_state = context.get("state") or "idle"
 
+    if current_state == "owner_agenda_list":
+        if t in {"8", "siguiente", "mas", "más", "mas citas", "más citas"}:
+            return OwnerRouteDecision("agenda_page", option="next", reason="agenda_next_page")
+        if t in {"7", "anterior", "anteriores", "citas anteriores"}:
+            return OwnerRouteDecision("agenda_page", option="previous", reason="agenda_previous_page")
+
     # Action inputs inside active flows — pass raw text to executor
     if current_state in _FLOW_STATES:
         return OwnerRouteDecision("flow_input", option=t, reason=f"flow_{current_state}")
@@ -208,9 +214,14 @@ async def _set_state(business_id: int, user_key: str, state: str, pending_data: 
 
 
 async def _set_owner_agenda_list(
-    business_id: int, user_key: str, items: list[dict], *, list_kind: str
+    business_id: int, user_key: str, items: list[dict], *, list_kind: str,
+    offset: int = 0, target_day: Optional[str] = None, has_next: bool = False,
 ) -> None:
-    await _set_state(business_id, user_key, "owner_agenda_list", {"owner_agenda": items, "owner_agenda_kind": list_kind})
+    await _set_state(business_id, user_key, "owner_agenda_list", {
+        "owner_agenda": items, "owner_agenda_kind": list_kind,
+        "owner_agenda_offset": offset, "owner_agenda_day": target_day,
+        "owner_agenda_has_next": has_next,
+    })
 
 
 # ── Format helpers ─────────────────────────────────────────────────────────────
@@ -236,23 +247,50 @@ def _is_negative(t: str) -> bool:
 
 async def _agenda_today(owner_id: int, business_id: int, user_key: str, tz_name: str) -> str:
     tz = _resolve_tz(tz_name)
-    items = await list_owner_agenda(owner_id=owner_id, business_id=business_id, target_day=local_today(tz), tz_name=tz_name)
-    await _set_owner_agenda_list(business_id, user_key, items, list_kind="today")
-    return format_agenda_response(_agenda_title("today"), items)
+    day = local_today(tz)
+    rows = await list_owner_agenda(owner_id=owner_id, business_id=business_id, target_day=day, limit=21, tz_name=tz_name)
+    items, has_next = rows[:20], len(rows) > 20
+    await _set_owner_agenda_list(business_id, user_key, items, list_kind="today", target_day=day.isoformat(), has_next=has_next)
+    return format_agenda_response(_agenda_title("today"), items, has_next=has_next)
 
 
 async def _agenda_tomorrow(owner_id: int, business_id: int, user_key: str, tz_name: str) -> str:
     tz = _resolve_tz(tz_name)
     day = local_today(tz) + timedelta(days=1)
-    items = await list_owner_agenda(owner_id=owner_id, business_id=business_id, target_day=day, tz_name=tz_name)
-    await _set_owner_agenda_list(business_id, user_key, items, list_kind="tomorrow")
-    return format_agenda_response(_agenda_title("tomorrow"), items)
+    rows = await list_owner_agenda(owner_id=owner_id, business_id=business_id, target_day=day, limit=21, tz_name=tz_name)
+    items, has_next = rows[:20], len(rows) > 20
+    await _set_owner_agenda_list(business_id, user_key, items, list_kind="tomorrow", target_day=day.isoformat(), has_next=has_next)
+    return format_agenda_response(_agenda_title("tomorrow"), items, has_next=has_next)
 
 
 async def _upcoming(owner_id: int, business_id: int, user_key: str, tz_name: str) -> str:
-    items = await list_owner_upcoming(owner_id=owner_id, business_id=business_id, tz_name=tz_name)
-    await _set_owner_agenda_list(business_id, user_key, items, list_kind="upcoming")
-    return format_agenda_response(_agenda_title("upcoming"), items)
+    rows = await list_owner_upcoming(owner_id=owner_id, business_id=business_id, limit=21, tz_name=tz_name)
+    items, has_next = rows[:20], len(rows) > 20
+    await _set_owner_agenda_list(business_id, user_key, items, list_kind="upcoming", has_next=has_next)
+    return format_agenda_response(_agenda_title("upcoming"), items, has_next=has_next)
+
+
+async def _agenda_page(owner_id: int, business_id: int, user_key: str, context: dict, direction: str, tz_name: str) -> str:
+    pending = context.get("pending_data") or {}
+    kind = pending.get("owner_agenda_kind") or "upcoming"
+    offset = int(pending.get("owner_agenda_offset") or 0)
+    if direction == "next":
+        if not pending.get("owner_agenda_has_next"):
+            return format_agenda_response(_agenda_title(kind), pending.get("owner_agenda") or [], offset=offset)
+        offset += 20
+    else:
+        offset = max(0, offset - 20)
+    if kind == "upcoming":
+        rows = await list_owner_upcoming(owner_id=owner_id, business_id=business_id, limit=21, offset=offset, tz_name=tz_name)
+        day_value = None
+    else:
+        tz = _resolve_tz(tz_name)
+        day_value = pending.get("owner_agenda_day")
+        day = date.fromisoformat(day_value) if day_value else local_today(tz)
+        rows = await list_owner_agenda(owner_id=owner_id, business_id=business_id, target_day=day, limit=21, offset=offset, tz_name=tz_name)
+    items, has_next = rows[:20], len(rows) > 20
+    await _set_owner_agenda_list(business_id, user_key, items, list_kind=kind, offset=offset, target_day=day_value, has_next=has_next)
+    return format_agenda_response(_agenda_title(kind), items, offset=offset, has_next=has_next)
 
 
 async def _metrics_today(owner_id: int, business_id: int, user_key: str, tz_name: str) -> str:
@@ -267,8 +305,17 @@ async def _back_from_detail(business_id: int, user_key: str, context: dict) -> s
     pending = context.get("pending_data") or {}
     items = pending.get("owner_agenda") or []
     list_kind = pending.get("owner_agenda_kind") or "upcoming"
-    await _set_owner_agenda_list(business_id, user_key, items, list_kind=list_kind)
-    return format_agenda_response(_agenda_title(list_kind), items)
+    await _set_owner_agenda_list(
+        business_id, user_key, items, list_kind=list_kind,
+        offset=int(pending.get("owner_agenda_offset") or 0),
+        target_day=pending.get("owner_agenda_day"),
+        has_next=bool(pending.get("owner_agenda_has_next")),
+    )
+    return format_agenda_response(
+        _agenda_title(list_kind), items,
+        offset=int(pending.get("owner_agenda_offset") or 0),
+        has_next=bool(pending.get("owner_agenda_has_next")),
+    )
 
 
 async def _agenda_detail(business_id: int, user_key: str, context: dict, option: Optional[str]) -> str:
@@ -321,7 +368,11 @@ async def _confirm_cancel(business_id: int, user_key: str, context: dict, t: str
     result = await owner_cancel_appointment(item["appointment_id"], business_id)
     await _set_owner_idle(business_id, user_key)
     if result.ok:
-        return f"✅ Cita #{item['appointment_id']} cancelada.\n\n" + owner_menu(business_name)
+        return (
+            f"✅ Cita #{item['appointment_id']} cancelada.\n"
+            "No se envió aviso al cliente desde el sistema; contáctalo manualmente para informarle.\n\n"
+            + owner_menu(business_name)
+        )
     if result.error == "not_cancellable":
         return f"Esta cita ya no se puede cancelar (estado actual no es P ni C).\n\n" + owner_menu(business_name)
     return f"No se pudo cancelar la cita. Intentá de nuevo.\n\n" + owner_menu(business_name)
@@ -376,9 +427,9 @@ async def _start_reschedule(business_id: int, user_key: str, context: dict) -> s
     )
 
 
-async def _reschedule_date_input(business_id: int, user_key: str, context: dict, t: str, business_name: str) -> str:
+async def _reschedule_date_input(business_id: int, user_key: str, context: dict, t: str, business_name: str, tz: ZoneInfo) -> str:
     from app.utils.date_parse import resolve_date_from_spanish_text
-    parsed = resolve_date_from_spanish_text(t)
+    parsed = resolve_date_from_spanish_text(t, today=datetime.now(tz).date())
     if not parsed:
         return "No pude interpretar esa fecha. Probá con: mañana, el 10 de mayo, viernes.\n\n9) Volver"
     # Don't persist the date until we confirm slots exist
@@ -497,6 +548,7 @@ async def _confirm_reschedule(business_id: int, user_key: str, context: dict, t:
     if result.ok:
         return (
             f"✅ Cita #{item['appointment_id']} reagendada a las {slot.get('start_time')}.\n\n"
+            "No se envió aviso al cliente desde el sistema; contáctalo manualmente para informarle.\n\n"
             + owner_menu(business_name)
         )
     if result.error == "not_reschedulable":
@@ -518,7 +570,7 @@ async def _start_block(business_id: int, user_key: str) -> str:
 async def _block_date_input(business_id: int, user_key: str, t: str, tz: ZoneInfo = OWNER_TIMEZONE) -> str:
     from app.utils.date_parse import resolve_date_from_spanish_text
     from datetime import date as _date
-    parsed = resolve_date_from_spanish_text(t)
+    parsed = resolve_date_from_spanish_text(t, today=datetime.now(tz).date())
     if not parsed:
         return "No pude interpretar esa fecha. Probá con: hoy, mañana, el 10 de mayo.\n\n9) Volver"
     if _date.fromisoformat(str(parsed)) < local_today(tz):
@@ -568,15 +620,16 @@ async def _block_end_input(business_id: int, user_key: str, context: dict, t: st
 
 def _parse_local_dt(date_str: str, time_str: str, tz: ZoneInfo = OWNER_TIMEZONE) -> datetime:
     """Combine date string (YYYY-MM-DD) and time string (HH:MM) into aware UTC datetime."""
-    from datetime import date as date_type
     import re as _re
-    m = _re.match(r"(\d{1,2}):(\d{2})", time_str)
+    from datetime import date as date_type, time as time_type
+    from app.services.temporal import local_wall_time_to_utc
+
+    m = _re.fullmatch(r"(\d{1,2}):(\d{2})", time_str)
     if not m:
         raise ValueError(f"Cannot parse time: {time_str}")
     h, mn = int(m.group(1)), int(m.group(2))
     d = date_type.fromisoformat(date_str)
-    local_dt = datetime(d.year, d.month, d.day, h, mn, tzinfo=tz)
-    return local_dt.astimezone(timezone.utc)
+    return local_wall_time_to_utc(d, time_type(h, mn), tz)
 
 
 async def _confirm_block(business_id: int, owner_id: int, user_key: str, context: dict, t: str, business_name: str) -> str:
@@ -696,6 +749,9 @@ async def execute_owner_route(
     if decision.kind == "agenda_detail":
         return await _agenda_detail(business_id, user_key, context, decision.option)
 
+    if decision.kind == "agenda_page":
+        return await _agenda_page(owner_id, business_id, user_key, context, decision.option or "next", tz_name)
+
     # Actions from appointment detail
     if decision.kind == "action_cancel":
         return await _start_cancel(business_id, user_key, context)
@@ -722,7 +778,7 @@ async def execute_owner_route(
             if pending.get("reschedule_date"):
                 # Date already set — treat as slot selection re-entry (shouldn't normally hit)
                 return await _reschedule_fetch_slots(business_id, user_key, context, pending, business_name)
-            return await _reschedule_date_input(business_id, user_key, context, t, business_name)
+            return await _reschedule_date_input(business_id, user_key, context, t, business_name, tz)
 
         if current_state == "owner_reschedule_slots":
             return await _reschedule_slot_select(business_id, user_key, context, t, business_name)

@@ -231,10 +231,10 @@ async def test_orchestrator_idle_services_route_skips_nlu(monkeypatch):
         raise AssertionError("NLU should not run for deterministic services route")
 
     async def fake_get_services(_business_id):
-        return [{"id": 1, "name": "Cejas", "price": 100, "duration_minutes": 15}]
+        return [{"id": 1, "name": "Consulta", "price": 100, "duration_minutes": 15}]
 
     async def fake_get_business(_business_id):
-        return {"name": "Barbería La Excelencia"}
+        return {"name": "Negocio Demo"}
 
     monkeypatch.setattr(orch.conversation_manager, "save_message", save_msg)
     monkeypatch.setattr(orch.conversation_manager, "get_context", get_ctx)
@@ -244,7 +244,7 @@ async def test_orchestrator_idle_services_route_skips_nlu(monkeypatch):
     monkeypatch.setattr(orch.db_service, "get_business", fake_get_business)
 
     out = await orch.run_conversation_turn(1, "w:99", "que servicios ofreces")
-    assert "cejas" in out.lower()
+    assert "consulta" in out.lower()
 
 
 @pytest.mark.asyncio

@@ -19,7 +19,7 @@ FOOTER = ["nav_back", "nav_menu", "nav_exit"]
 @pytest.mark.asyncio
 async def test_business_info_has_footer(monkeypatch):
     async def fake_business(_bid):
-        return {"name": "Barbería", "address": "Calle 1", "description": "Cortes"}
+        return {"name": "Mi negocio", "address": "Calle 1", "description": "Servicios disponibles"}
 
     async def fake_schedule(_bid):
         return [{"weekday": 4, "start_time": "09:00", "end_time": "18:00", "is_working_day": True}]
@@ -30,17 +30,17 @@ async def test_business_info_has_footer(monkeypatch):
     reply = await info.handle_business_info(1)
 
     assert isinstance(reply, BotReply)
-    assert "Barbería" in reply
+    assert "Mi negocio" in reply
     assert [b["callback_data"] for b in reply.keyboard[-1]] == FOOTER
 
 
 @pytest.mark.asyncio
 async def test_business_services_has_service_buttons_and_footer(monkeypatch):
     async def fake_services(_bid):
-        return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+        return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
     async def fake_business(_bid):
-        return {"name": "Barbería"}
+        return {"name": "Mi negocio"}
 
     monkeypatch.setattr(info.db_service, "get_business_services", fake_services)
     monkeypatch.setattr(info.db_service, "get_business", fake_business)
@@ -48,7 +48,7 @@ async def test_business_services_has_service_buttons_and_footer(monkeypatch):
     reply = await info.handle_business_services(1)
 
     assert isinstance(reply, BotReply)
-    assert "Corte" in reply
+    assert "Servicio inicial" in reply
     assert [b["callback_data"] for b in reply.keyboard[0]] == ["service_1"]
     assert [b["callback_data"] for b in reply.keyboard[-1]] == FOOTER
     all_callbacks = [b["callback_data"] for row in reply.keyboard for b in row]
@@ -59,12 +59,12 @@ async def test_business_services_has_service_buttons_and_footer(monkeypatch):
 async def test_business_services_uses_buttons_not_numbers(monkeypatch):
     async def fake_services(_bid):
         return [
-            {"id": 1, "name": "Corte", "price": 600, "duration_minutes": 30},
-            {"id": 2, "name": "Cejas", "price": 100, "duration_minutes": 15},
+            {"id": 1, "name": "Servicio inicial", "price": 600, "duration_minutes": 30},
+            {"id": 2, "name": "Consulta", "price": 100, "duration_minutes": 15},
         ]
 
     async def fake_business(_bid):
-        return {"name": "Barbería"}
+        return {"name": "Mi negocio"}
 
     monkeypatch.setattr(info.db_service, "get_business_services", fake_services)
     monkeypatch.setattr(info.db_service, "get_business", fake_business)
@@ -72,8 +72,8 @@ async def test_business_services_uses_buttons_not_numbers(monkeypatch):
     reply = await info.handle_business_services(1)
 
     assert isinstance(reply, BotReply)
-    assert "1. Corte" not in reply          # sin numeración en texto
-    assert "Corte — $600" in reply          # info sin numeración
+    assert "1. Servicio inicial" not in reply          # sin numeración en texto
+    assert "Servicio inicial — $600" in reply          # info sin numeración
     assert [b["callback_data"] for b in reply.keyboard[0]] == ["service_1", "service_2"]
     assert [b["callback_data"] for b in reply.keyboard[-1]] == ["nav_back", "nav_menu", "nav_exit"]
 

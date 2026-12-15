@@ -27,6 +27,7 @@ export interface PlatformWhatsAppConfig {
   waba_id: string | null
   credentials_configured: boolean
   status: 'unconfigured' | 'ids_saved'
+  linked_business_name?: string | null
 }
 
 export interface PlatformInvitation {

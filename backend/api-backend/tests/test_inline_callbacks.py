@@ -2,6 +2,8 @@
 Routing y dispatch de callbacks inline (guided_menu_router) + fix bug #2
 (dígitos sueltos no se interpretan como opciones globales del menú).
 """
+from datetime import date
+
 import pytest
 
 from app.core.response_builder import BotReply
@@ -84,10 +86,10 @@ def test_digit_after_main_menu_is_menu_option():
     assert decision.option == "5"
 
 
-def test_digit_in_active_flow_still_goes_to_flow():
+def test_digit_in_active_flow_requires_the_visible_interactive_choice():
     decision = router.route_guided_message("5", ctx(state="awaiting_slot_selection"))
 
-    assert decision.kind == "active_flow"
+    assert decision.kind == "active_flow_fallback"
 
 
 # ── Navegación (nav_*) ────────────────────────────────────────────────────────
@@ -138,7 +140,7 @@ async def test_menu_agendar_starts_booking_with_service_buttons_and_footer(monke
 
     async def fake_services(_bid):
         return [
-            {"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30},
+            {"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30},
             {"id": 2, "name": "Cerquillos", "price": 8, "duration_minutes": 15},
         ]
 
@@ -152,7 +154,7 @@ async def test_menu_agendar_starts_booking_with_service_buttons_and_footer(monke
 
     assert isinstance(reply, BotReply)
     assert reply.keyboard[0] == [
-        {"text": "Corte", "callback_data": "service_1"},
+        {"text": "Servicio inicial", "callback_data": "service_1"},
         {"text": "Cerquillos", "callback_data": "service_2"},
     ]
     assert [b["callback_data"] for b in reply.keyboard[-1]] == ["nav_back", "nav_menu", "nav_exit"]
@@ -174,13 +176,13 @@ async def test_menu_ver_citas_dispatches_check(monkeypatch):
 @pytest.mark.asyncio
 async def test_menu_horarios_dispatches_business_info(monkeypatch):
     async def fake_info(_bid):
-        return BotReply("📍 Barbería\nHorarios: ...", keyboard=telegram_ui.with_footer([]))
+        return BotReply("📍 Mi negocio\nHorarios: ...", keyboard=telegram_ui.with_footer([]))
 
     monkeypatch.setattr(router, "handle_business_info", fake_info)
 
     reply = await router.execute_guided_route(1, "tg:1", cb("menu", "horarios"), ctx())
 
-    assert "Barbería" in reply
+    assert "Mi negocio" in reply
 
 
 # ── Servicios (service_*) ─────────────────────────────────────────────────────
@@ -190,7 +192,7 @@ async def test_service_callback_sets_service_and_continues(monkeypatch):
     captured = {}
 
     async def fake_services(_bid):
-        return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+        return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
     async def fake_update(_b, _k, payload):
         captured["update"] = payload
@@ -210,7 +212,7 @@ async def test_service_callback_sets_service_and_continues(monkeypatch):
         ctx(state="awaiting_service", current_intent="book_appointment", pending_data={}),
     )
 
-    assert captured["book"]["pending_data"]["service"] == "Corte"
+    assert captured["book"]["pending_data"]["service"] == "Servicio inicial"
     assert captured["book"]["pending_data"]["service_id"] == 1
 
 
@@ -219,7 +221,7 @@ async def test_service_callback_from_idle_catalog_starts_booking(monkeypatch):
     captured = {}
 
     async def fake_services(_bid):
-        return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+        return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
     async def fake_update(_b, _k, payload):
         captured.setdefault("updates", []).append(payload)
@@ -234,7 +236,7 @@ async def test_service_callback_from_idle_catalog_starts_booking(monkeypatch):
 
     await router.execute_guided_route(1, "tg:1", cb("service", "1"), ctx(pending_data={}))
 
-    assert captured["book"]["pending_data"]["service"] == "Corte"
+    assert captured["book"]["pending_data"]["service"] == "Servicio inicial"
     assert captured["book"]["pending_data"]["service_id"] == 1
 
 
@@ -386,10 +388,12 @@ async def test_cancel_appt_callback_shows_confirm_screen(monkeypatch):
     async def fake_get(_aid, _cid):
         return {
             "id": 11,
-            "service_name": "Corte",
+            "service_name": "Servicio inicial",
             "start_at": "2026-08-28T09:00:00+00:00",
             "status": "C",
             "service_id": 1,
+            "business_name": "Clínica Centro",
+            "location_address_snapshot": "Av. Central 12",
         }
 
     async def fake_update(_b, _k, payload):
@@ -406,6 +410,8 @@ async def test_cancel_appt_callback_shows_confirm_screen(monkeypatch):
     )
 
     assert "¿Confirmás" in reply
+    assert "Clínica Centro" in reply
+    assert "Av. Central 12" in reply
     assert [b["callback_data"] for b in reply.keyboard[0]] == ["cancel_confirm_yes", "cancel_confirm_no"]
     assert [b["callback_data"] for b in reply.keyboard[-1]] == ["nav_back", "nav_menu", "nav_exit"]
     assert captured["update"]["state"] == "awaiting_cancel_confirmation"
@@ -417,7 +423,7 @@ async def test_cancel_appt_callback_from_idle_check_screen_works(monkeypatch):
     captured = {}
 
     async def fake_get(_aid, _cid):
-        return {"id": 11, "service_name": "Corte", "start_at": "2026-08-28T09:00:00+00:00", "status": "C", "service_id": 1}
+        return {"id": 11, "service_name": "Servicio inicial", "start_at": "2026-08-28T09:00:00+00:00", "status": "C", "service_id": 1, "business_name": "Clínica Centro", "location_address_snapshot": "Av. Central 12"}
 
     async def fake_update(_b, _k, payload):
         captured.setdefault("updates", []).append(payload)
@@ -435,6 +441,13 @@ async def test_cancel_appt_callback_from_idle_check_screen_works(monkeypatch):
 async def test_cancel_confirm_yes_cancels_appointment(monkeypatch):
     captured = {}
 
+    async def fake_get(_aid, _cid):
+        return {
+            "id": 11, "service_name": "Servicio inicial", "start_at": "2026-08-28T09:00:00+00:00",
+            "status": "C", "service_id": 1, "business_name": "Clínica Centro",
+            "location_address_snapshot": "Av. Central 12",
+        }
+
     async def fake_cancel(appointment_id, notes=None):
         captured["aid"] = appointment_id
         return True
@@ -443,6 +456,7 @@ async def test_cancel_confirm_yes_cancels_appointment(monkeypatch):
         captured.setdefault("updates", []).append(payload)
 
     monkeypatch.setattr(router.db_service, "cancel_appointment", fake_cancel)
+    monkeypatch.setattr(router.db_service, "get_customer_appointment", fake_get)
     monkeypatch.setattr(router.conversation_manager, "update_context", fake_update)
 
     reply = await router.execute_guided_route(
@@ -453,6 +467,8 @@ async def test_cancel_confirm_yes_cancels_appointment(monkeypatch):
     )
 
     assert "cancelada exitosamente" in reply
+    assert "Clínica Centro" in reply
+    assert "Av. Central 12" in reply
     assert captured["aid"] == 11
     assert reply.keyboard == telegram_ui.main_menu_keyboard()
     assert any(u.get("state") == "idle" for u in captured["updates"])
@@ -467,7 +483,7 @@ async def test_modify_appt_callback_asks_new_date_with_days(monkeypatch):
     async def fake_get(_aid, _cid):
         return {
             "id": 12,
-            "service_name": "Corte",
+            "service_name": "Servicio inicial",
             "start_at": "2026-08-28T09:00:00+00:00",
             "status": "C",
             "service_id": 1,
@@ -476,10 +492,14 @@ async def test_modify_appt_callback_asks_new_date_with_days(monkeypatch):
     async def fake_days(*_a, **_k):
         return [{"date": "2026-08-29", "label": "Vie 29"}]
 
+    async def fake_today(_business_id):
+        return date(2026, 8, 24)
+
     async def fake_update(_b, _k, payload):
         captured.setdefault("updates", []).append(payload)
 
     monkeypatch.setattr(router.db_service, "get_customer_appointment", fake_get)
+    monkeypatch.setattr(router.db_service, "get_business_today", fake_today)
     monkeypatch.setattr(router.db_service, "get_available_days_in_range", fake_days)
     monkeypatch.setattr(router.conversation_manager, "update_context", fake_update)
 
@@ -501,15 +521,19 @@ async def test_modify_appt_callback_from_idle_check_screen_works(monkeypatch):
     captured = {}
 
     async def fake_get(_aid, _cid):
-        return {"id": 12, "service_name": "Corte", "start_at": "2026-08-28T09:00:00+00:00", "status": "C", "service_id": 1}
+        return {"id": 12, "service_name": "Servicio inicial", "start_at": "2026-08-28T09:00:00+00:00", "status": "C", "service_id": 1}
 
     async def fake_days(*_a, **_k):
         return [{"date": "2026-08-29", "label": "Vie 29"}]
+
+    async def fake_today(_business_id):
+        return date(2026, 8, 24)
 
     async def fake_update(_b, _k, payload):
         captured.setdefault("updates", []).append(payload)
 
     monkeypatch.setattr(router.db_service, "get_customer_appointment", fake_get)
+    monkeypatch.setattr(router.db_service, "get_business_today", fake_today)
     monkeypatch.setattr(router.db_service, "get_available_days_in_range", fake_days)
     monkeypatch.setattr(router.conversation_manager, "update_context", fake_update)
 
@@ -610,7 +634,7 @@ async def test_reminder_ack_acknowledges_appointment_and_returns_menu(monkeypatc
     async def fake_get(_aid, _cid):
         return {
             "id": 5,
-            "service_name": "Corte",
+            "service_name": "Servicio inicial",
             "start_at": "2026-08-28T09:00:00+00:00",
             "status": "C",
             "service_id": 1,

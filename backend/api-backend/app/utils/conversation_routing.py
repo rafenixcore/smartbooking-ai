@@ -4,7 +4,6 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from app.config import config
 
 # Palabras de comando / flujo: no deben guardarse como nombre de persona.
 RESERVED_CUSTOMER_DISPLAY_NAMES = frozenset(
@@ -171,6 +170,4 @@ def guided_menu(customer_name: str = "", *, returning: bool = False) -> str:
         "4) Cancelar cita\n",
         "5) Horarios y ubicación",
     ]
-    if config.ai_enabled:
-        parts.append("\n\nTambién podés escribir tu pedido directo (ej. \"quiero cita mañana 10am\").")
     return "".join(parts)

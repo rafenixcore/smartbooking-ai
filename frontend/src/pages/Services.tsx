@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, ClipboardList } from 'lucide-react';
+import { Plus, Edit2, ClipboardList } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button, Input, Modal, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, Skeleton, ConfirmationModal, EmptyState } from '@/components/ui';
+import { Button, Input, Modal, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, Skeleton, EmptyState } from '@/components/ui';
 import { servicesAPI } from '@/services/api';
 import { useBusinessStore } from '@/store/businessStore';
 import { Service, ServiceFormData } from '@/types';
@@ -11,15 +11,13 @@ export function Services() {
   const { currentBusiness } = useBusinessStore();
   const [services, setServices] = useState<Service[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
-  const [serviceToDelete, setServiceToDelete] = useState<number | null>(null);
   const [editingService, setEditingService] = useState<Service | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState<ServiceFormData>({
     name: '',
     description: '',
     duration_minutes: 30,
-    buffer_minutes: 0,
+    buffer_minutes: '',
     price: 0,
     is_active: true,
   });
@@ -47,7 +45,7 @@ export function Services() {
         name: service.name,
         description: service.description || '',
         duration_minutes: service.duration_minutes,
-        buffer_minutes: service.buffer_minutes || 0,
+        buffer_minutes: service.buffer_configured === false ? '' : service.buffer_minutes || 0,
         price: service.price,
         is_active: service.is_active,
       });
@@ -57,7 +55,7 @@ export function Services() {
         name: '',
         description: '',
         duration_minutes: 30,
-        buffer_minutes: 0,
+        buffer_minutes: '',
         price: 0,
         is_active: true,
       });
@@ -83,7 +81,7 @@ export function Services() {
         toast.error('La duración debe ser mayor a cero');
         return;
       }
-      if (Number(formData.buffer_minutes) < 0 || Number(formData.buffer_minutes) > 120) {
+      if (formData.buffer_minutes === '' || !Number.isInteger(Number(formData.buffer_minutes)) || Number(formData.buffer_minutes) < 0 || Number(formData.buffer_minutes) > 120) {
         toast.error('El tiempo de preparación debe estar entre 0 y 120 minutos');
         return;
       }
@@ -96,12 +94,13 @@ export function Services() {
         return;
       }
 
+      const payload = { ...formData, buffer_minutes: Number(formData.buffer_minutes) };
       if (editingService) {
         if (!currentBusiness) return;
-        await servicesAPI.update(editingService.id, formData, currentBusiness.id);
+        await servicesAPI.update(editingService.id, payload, currentBusiness.id);
       } else {
         if (!currentBusiness) return;
-        await servicesAPI.create({ ...formData, business: currentBusiness.id });
+        await servicesAPI.create({ ...payload, business: currentBusiness.id });
       }
       await loadServices();
       toast.success(editingService ? 'Servicio actualizado correctamente' : 'Servicio creado correctamente');
@@ -111,28 +110,6 @@ export function Services() {
       toast.error('Error al guardar el servicio');
     } finally {
       setIsLoading(false);
-    }
-  };
-
-  const handleDeleteClick = (id: number) => {
-    setServiceToDelete(id);
-    setIsConfirmModalOpen(true);
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!serviceToDelete || !currentBusiness) return;
-    setIsLoading(true);
-    try {
-      await servicesAPI.delete(serviceToDelete, currentBusiness.id);
-      await loadServices();
-      toast.success('Servicio eliminado correctamente');
-      setIsConfirmModalOpen(false);
-    } catch (error) {
-      console.error('Error deleting service:', error);
-      toast.error('Error al eliminar el servicio');
-    } finally {
-      setIsLoading(false);
-      setServiceToDelete(null);
     }
   };
 
@@ -207,7 +184,9 @@ export function Services() {
                         <TableCell className="text-muted-foreground">{service.description || '-'}</TableCell>
                         <TableCell>
                           {service.duration_minutes} min
-                          {service.buffer_minutes > 0 && (
+                          {service.buffer_configured === false ? (
+                            <span className="text-amber-700">Preparación pendiente de elegir</span>
+                          ) : service.buffer_minutes > 0 && (
                             <span className="block text-xs text-muted-foreground">
                               + {service.buffer_minutes} min buffer
                             </span>
@@ -235,14 +214,6 @@ export function Services() {
                               onClick={() => handleToggleActive(service)}
                             >
                               {service.is_active ? 'Desactivar' : 'Activar'}
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label="Eliminar servicio"
-                              onClick={() => handleDeleteClick(service.id)}
-                            >
-                              <Trash2 className="h-4 w-4 text-destructive" />
                             </Button>
                           </div>
                         </TableCell>
@@ -304,7 +275,9 @@ export function Services() {
                       <div className="text-xs text-muted-foreground uppercase font-semibold">Duración</div>
                       <div className="text-sm font-medium">
                         {service.duration_minutes} min
-                        {service.buffer_minutes > 0 && (
+                        {service.buffer_configured === false ? (
+                          <span className="text-amber-700">Preparación pendiente de elegir</span>
+                        ) : service.buffer_minutes > 0 && (
                           <span className="block text-xs text-muted-foreground">
                             + {service.buffer_minutes} min buffer
                           </span>
@@ -334,14 +307,6 @@ export function Services() {
                       onClick={() => handleToggleActive(service)}
                     >
                       {service.is_active ? 'Desactivar' : 'Activar'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-destructive border-destructive/20 hover:bg-destructive/5"
-                      onClick={() => handleDeleteClick(service.id)}
-                    >
-                      <Trash2 className="h-4 w-4" />
                     </Button>
                   </div>
                 </CardContent>
@@ -386,7 +351,8 @@ export function Services() {
               max="120"
               step="5"
               value={formData.buffer_minutes}
-              onChange={(e) => setFormData({ ...formData, buffer_minutes: Number(e.target.value) })}
+              onChange={(e) => setFormData({ ...formData, buffer_minutes: e.target.value === '' ? '' : Number(e.target.value) })}
+              required
             />
             <Input
               label="Precio (RD$)"
@@ -399,7 +365,7 @@ export function Services() {
             />
           </div>
           <p className="text-xs text-muted-foreground">
-            Tiempo de limpieza entre citas.
+            Margen entre el fin de atención y la siguiente cita. Elige un valor explícito; 0 significa sin margen.
           </p>
           <div className="flex items-center gap-2">
             <input
@@ -424,16 +390,6 @@ export function Services() {
         </form>
       </Modal>
 
-      <ConfirmationModal
-        isOpen={isConfirmModalOpen}
-        onClose={() => setIsConfirmModalOpen(false)}
-        onConfirm={handleConfirmDelete}
-        title="Eliminar Servicio"
-        message="¿Estás seguro de que deseas eliminar este servicio? Esto podría afectar a las citas futuras programadas con este servicio."
-        confirmText="Sí, eliminar servicio"
-        cancelText="No, cancelar"
-        isLoading={isLoading}
-      />
     </div>
   );
 }

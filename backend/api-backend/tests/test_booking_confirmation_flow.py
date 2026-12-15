@@ -1,4 +1,5 @@
 import asyncio
+import pytest
 
 from app.handlers import booking_handler
 
@@ -7,7 +8,7 @@ def test_slot_selection_accepts_option_phrase(monkeypatch):
     async def _run():
         async def fake_get_services(_business_id):
             return [
-                {"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30},
+                {"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30},
                 {"id": 2, "name": "Cerquillos", "price": 8, "duration_minutes": 15},
             ]
 
@@ -47,13 +48,14 @@ def test_slot_selection_accepts_option_phrase(monkeypatch):
 
 def test_service_persisted_when_date_asked_after_service_name(monkeypatch):
     """Evita perder el servicio elegido antes de la fecha (flujo fecha→slot→servicio)."""
+    from datetime import date
 
     async def _run():
         captured = {}
 
         async def fake_get_services(_bid):
             return [
-                {"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30},
+                {"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30},
                 {"id": 2, "name": "Cerquillos", "price": 8, "duration_minutes": 15},
             ]
 
@@ -68,12 +70,32 @@ def test_service_persisted_when_date_asked_after_service_name(monkeypatch):
                 ]
             }
 
+        async def fake_block_reason(_business_id):
+            return None
+
+        async def fake_today(_business_id):
+            return date(2026, 4, 13)
+
+        async def fake_available_days(**_kwargs):
+            return [{"date": "2026-04-17", "label": "Viernes 17"}]
+
         async def fake_update_context(_bid, _phone, payload):
             captured["last"] = payload
             return None
 
         monkeypatch.setattr(booking_handler.db_service, "get_business_services", fake_get_services)
         monkeypatch.setattr(booking_handler.db_service, "get_availability", fake_get_availability)
+        monkeypatch.setattr(
+            booking_handler.db_service,
+            "get_business_booking_block_reason",
+            fake_block_reason,
+        )
+        monkeypatch.setattr(booking_handler.db_service, "get_business_today", fake_today)
+        monkeypatch.setattr(
+            booking_handler.db_service,
+            "get_available_days_in_range",
+            fake_available_days,
+        )
         monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update_context)
 
         base_ctx = {
@@ -84,17 +106,17 @@ def test_service_persisted_when_date_asked_after_service_name(monkeypatch):
             "pending_data": {},
         }
 
-        nlu1 = {"_raw_user_text": "Corte", "entities": {}}
+        nlu1 = {"_raw_user_text": "Servicio inicial", "entities": {}}
         r1 = await booking_handler.handle_book_appointment(nlu1, base_ctx)
         assert "esta semana" in r1.lower()
-        assert captured["last"]["pending_data"].get("service") == "Corte"
+        assert captured["last"]["pending_data"].get("service") == "Servicio inicial"
         assert captured["last"]["pending_data"].get("service_id") == 1
 
         ctx2 = {**base_ctx, "pending_data": dict(captured["last"]["pending_data"])}
         nlu2 = {"_raw_user_text": "viernes", "entities": {"date": "2026-04-17"}}
         r2 = await booking_handler.handle_book_appointment(nlu2, ctx2)
         assert "horario" in r2.lower()
-        assert captured["last"]["pending_data"].get("service") == "Corte"
+        assert captured["last"]["pending_data"].get("service") == "Servicio inicial"
         assert captured["last"]["pending_data"].get("available_slots")
 
     asyncio.run(_run())
@@ -109,7 +131,7 @@ def test_booking_confirmation_requires_yes_or_no():
             "customer_name": "Ana",
             "pending_data": {
                 "service_id": 3,
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "date": "2026-04-10",
                 "selected_slot": {
                     "start_time": "10:00 AM",
@@ -143,13 +165,17 @@ def test_booking_confirmation_yes_creates_appointment(monkeypatch):
 
         async def fake_create_appointment(data):
             called["created"] = True
-            return {"id": 123}
+            return {
+                "id": 123,
+                "business_name": "Clínica Centro",
+                "location_address_snapshot": "Av. Central 12",
+            }
 
         async def fake_clear(*_args, **_kwargs):
             return None
 
         async def fake_get_business(_business_id):
-            return {"name": "Barbería", "address": "Calle 1"}
+            return {"name": "Mi negocio", "address": "Calle 1"}
 
         monkeypatch.setattr(booking_handler.db_service, "get_availability", fake_get_availability)
         monkeypatch.setattr(booking_handler.db_service, "create_appointment", fake_create_appointment)
@@ -164,7 +190,7 @@ def test_booking_confirmation_yes_creates_appointment(monkeypatch):
             "customer_name": "Ana",
             "pending_data": {
                 "service_id": 3,
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "date": "2026-04-10",
                 "selected_slot": {
                     "start_time": "10:00 AM",
@@ -178,6 +204,8 @@ def test_booking_confirmation_yes_creates_appointment(monkeypatch):
         resp = await booking_handler.handle_booking_confirmation(nlu, context)
         assert called["created"] is True
         assert "confirmada" in resp.lower()
+        assert "Clínica Centro" in resp
+        assert "Av. Central 12" in resp
 
     asyncio.run(_run())
 
@@ -193,11 +221,15 @@ def test_booking_confirmation_revalidates_slot_before_create(monkeypatch):
             called["created"] = True
             return {"id": 123}
 
+        async def fake_next_days(**_kwargs):
+            return [{"date": "2026-04-11"}]
+
         async def fake_update_context(_bid, _phone, payload):
             called["updated"] = payload
             return None
 
         monkeypatch.setattr(booking_handler.db_service, "get_availability", fake_get_availability)
+        monkeypatch.setattr(booking_handler.db_service, "get_next_available_days", fake_next_days)
         monkeypatch.setattr(booking_handler.db_service, "create_appointment", fake_create_appointment)
         monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update_context)
 
@@ -208,7 +240,7 @@ def test_booking_confirmation_revalidates_slot_before_create(monkeypatch):
             "customer_name": "Ana",
             "pending_data": {
                 "service_id": 3,
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "date": "2026-04-10",
                 "selected_slot": {
                     "start_time": "10:00 AM",
@@ -225,8 +257,8 @@ def test_booking_confirmation_revalidates_slot_before_create(monkeypatch):
         )
 
         assert called["created"] is False
-        assert called["updated"]["state"] == "awaiting_slot_selection"
-        assert "ya no está disponible" in resp.lower()
+        assert called["updated"]["state"] == "awaiting_date"
+        assert "se agotó" in resp.lower()
 
     asyncio.run(_run())
 
@@ -238,7 +270,7 @@ def test_booking_service_id_persisted_in_slot_selection_pending_data(monkeypatch
         captured = {"pending": None}
 
         async def fake_get_services(_bid):
-            return [{"id": 42, "name": "Corte", "price": 10, "duration_minutes": 30}]
+            return [{"id": 42, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {
@@ -264,7 +296,7 @@ def test_booking_service_id_persisted_in_slot_selection_pending_data(monkeypatch
             "phone_number": "tg:1",
             "customer_id": 7,
             "customer_name": "Ana",
-            "pending_data": {"date": "2026-06-10", "service": "Corte"},
+            "pending_data": {"date": "2026-06-10", "service": "Servicio inicial"},
             "state": "awaiting_date",
         }
         nlu = {"_raw_user_text": "el 10 de junio", "entities": {}}
@@ -285,7 +317,7 @@ def test_direct_shortcut_enters_guided_flow_without_creating(monkeypatch):
         captured = {"context": None, "created": False}
 
         async def fake_get_services(_business_id):
-            return [{"id": 3, "name": "Corte", "price": 500, "duration_minutes": 30}]
+            return [{"id": 3, "name": "Servicio inicial", "price": 500, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {
@@ -304,7 +336,11 @@ def test_direct_shortcut_enters_guided_flow_without_creating(monkeypatch):
 
         async def fake_create_appointment(_data):
             captured["created"] = True
-            return {"id": 123}
+            return {
+                "id": 123,
+                "business_name": "Mi negocio",
+                "location_address_snapshot": "Calle 1",
+            }
 
         monkeypatch.setattr(booking_handler.db_service, "get_business_services", fake_get_services)
         monkeypatch.setattr(booking_handler.db_service, "get_availability", fake_get_availability)
@@ -320,7 +356,7 @@ def test_direct_shortcut_enters_guided_flow_without_creating(monkeypatch):
         }
         nlu = {
             "_raw_user_text": "quiero cita mañana a las 10",
-            "entities": {"service": "Corte", "date": "2026-04-10", "time": "10:00"},
+            "entities": {"service": "Servicio inicial", "date": "2026-04-10", "time": "10:00"},
         }
 
         resp = await booking_handler.handle_book_appointment(nlu, context)
@@ -356,14 +392,14 @@ def test_expired_flow_with_pending_asks_resume(monkeypatch):
         context = {
             "state": "awaiting_slot_selection",
             "current_intent": "book_appointment",
-            "pending_data": {"service": "Corte", "date": "2026-06-10"},
+            "pending_data": {"service": "Servicio inicial", "date": "2026-06-10"},
             "customer_name": "Ana",
         }
         resp = await execute_guided_route(1, "tg:1", decision, context)
 
         assert "continuamos" in resp.lower() or "medias" in resp.lower()
         assert captured.get("state") == "awaiting_session_resume"
-        assert captured.get("resume_data") == {"service": "Corte", "date": "2026-06-10"}
+        assert captured.get("resume_data") == {"service": "Servicio inicial", "date": "2026-06-10"}
         assert captured.get("resume_intent") == "book_appointment"
 
     asyncio.run(_run())
@@ -420,7 +456,7 @@ def test_session_resume_yes_restores_context(monkeypatch):
                 "customer_id": 7,
                 "customer_name": "Ana",
                 "pending_data": {},
-                "resume_data": {"service": "Corte", "date": "2026-06-10"},
+                "resume_data": {"service": "Servicio inicial", "date": "2026-06-10"},
                 "resume_intent": "book_appointment",
                 "resume_state": "awaiting_date",
                 "recent_messages": [],
@@ -436,7 +472,7 @@ def test_session_resume_yes_restores_context(monkeypatch):
         assert "continuamos" in resp.lower()
         assert captured.get("state") == "awaiting_date"
         assert captured.get("current_intent") == "book_appointment"
-        assert captured.get("pending_data") == {"service": "Corte", "date": "2026-06-10"}
+        assert captured.get("pending_data") == {"service": "Servicio inicial", "date": "2026-06-10"}
         assert captured.get("resume_data") is None
 
     asyncio.run(_run())
@@ -463,7 +499,7 @@ def test_session_resume_no_clears_context(monkeypatch):
                 "customer_id": 7,
                 "customer_name": "Ana",
                 "pending_data": {},
-                "resume_data": {"service": "Corte", "date": "2026-06-10"},
+                "resume_data": {"service": "Servicio inicial", "date": "2026-06-10"},
                 "resume_intent": "book_appointment",
                 "resume_state": "awaiting_date",
                 "recent_messages": [],
@@ -509,7 +545,7 @@ def test_back_from_slot_selection_returns_awaiting_date(monkeypatch):
         context = {
             "state": "awaiting_slot_selection",
             "current_intent": "book_appointment",
-            "pending_data": {"service": "Corte", "date": "2026-06-10"},
+            "pending_data": {"service": "Servicio inicial", "date": "2026-06-10"},
             "state_stack": ["awaiting_date"],
             "customer_name": "Ana",
         }
@@ -541,7 +577,7 @@ def test_back_from_awaiting_date_returns_idle_when_stack_empty(monkeypatch):
         context = {
             "state": "awaiting_date",
             "current_intent": "book_appointment",
-            "pending_data": {"service": "Corte"},
+            "pending_data": {"service": "Servicio inicial"},
             "state_stack": [],
             "customer_name": "Ana",
         }
@@ -610,7 +646,7 @@ def test_three_invalid_attempts_redirects_to_menu(monkeypatch):
                     "current_intent": "book_appointment",
                     "customer_id": 7,
                     "customer_name": "Ana",
-                    "pending_data": {"service": "Corte"},
+                    "pending_data": {"service": "Servicio inicial"},
                     "recent_messages": [],
                     "state_stack": [],
                     "attempts": {"awaiting_date": 2},  # already 2 attempts
@@ -620,7 +656,7 @@ def test_three_invalid_attempts_redirects_to_menu(monkeypatch):
                 "state": "awaiting_date",
                 "current_intent": "book_appointment",
                 "customer_name": "Ana",
-                "pending_data": {"service": "Corte"},
+                "pending_data": {"service": "Servicio inicial"},
                 "state_stack": [],
                 "attempts": {"awaiting_date": 2},
             }
@@ -684,7 +720,7 @@ def test_attempt_counter_resets_on_state_advance(monkeypatch):
                     "current_intent": "book_appointment",
                     "customer_id": 7,
                     "customer_name": "Ana",
-                    "pending_data": {"service": "Corte"},
+                    "pending_data": {"service": "Servicio inicial"},
                     "recent_messages": [],
                     "state_stack": [],
                     "attempts": {"awaiting_date": 1},
@@ -694,7 +730,7 @@ def test_attempt_counter_resets_on_state_advance(monkeypatch):
                 "state": "awaiting_slot_selection",
                 "current_intent": "book_appointment",
                 "customer_name": "Ana",
-                "pending_data": {"service": "Corte", "date": "2026-06-10"},
+                "pending_data": {"service": "Servicio inicial", "date": "2026-06-10"},
                 "state_stack": ["awaiting_date"],
                 "attempts": {"awaiting_date": 1},
             }
@@ -748,7 +784,7 @@ def test_no_slots_shows_next_available_days(monkeypatch):
         captured = {}
 
         async def fake_get_services(_bid):
-            return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+            return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {"available_slots": []}
@@ -773,7 +809,7 @@ def test_no_slots_shows_next_available_days(monkeypatch):
             "phone_number": "tg:1",
             "customer_id": 7,
             "customer_name": "Ana",
-            "pending_data": {"service": "Corte"},
+            "pending_data": {"service": "Servicio inicial"},
         }
         nlu = {"_raw_user_text": "el lunes", "entities": {"date": "2026-06-10"}}
         resp = await booking_handler.handle_book_appointment(nlu, context)
@@ -786,15 +822,16 @@ def test_no_slots_shows_next_available_days(monkeypatch):
 
 
 def test_no_slots_no_alternatives_shows_generic_message(monkeypatch):
-    """When no slots and no alternatives, generic message shown, suggested_days not set."""
+    """When the short range is empty, the guided month navigator remains available."""
     import asyncio
+    from datetime import date
     from app.handlers import booking_handler
 
     async def _run():
         captured = {}
 
         async def fake_get_services(_bid):
-            return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+            return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {"available_slots": []}
@@ -805,9 +842,21 @@ def test_no_slots_no_alternatives_shows_generic_message(monkeypatch):
         async def fake_update(_bid, _phone, payload):
             captured.update(payload)
 
+        async def fake_today(_bid):
+            return date(2026, 6, 10)
+
+        async def fake_block_reason(_bid):
+            return None
+
+        async def fake_available_days(**_kwargs):
+            return []
+
         monkeypatch.setattr(booking_handler.db_service, "get_business_services", fake_get_services)
         monkeypatch.setattr(booking_handler.db_service, "get_availability", fake_get_availability)
         monkeypatch.setattr(booking_handler.db_service, "get_next_available_days", fake_get_next_days)
+        monkeypatch.setattr(booking_handler.db_service, "get_business_today", fake_today)
+        monkeypatch.setattr(booking_handler.db_service, "get_business_booking_block_reason", fake_block_reason)
+        monkeypatch.setattr(booking_handler.db_service, "get_available_days_in_range", fake_available_days)
         monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update)
 
         context = {
@@ -815,13 +864,17 @@ def test_no_slots_no_alternatives_shows_generic_message(monkeypatch):
             "phone_number": "tg:1",
             "customer_id": 7,
             "customer_name": "Ana",
-            "pending_data": {"service": "Corte"},
+            "pending_data": {"service": "Servicio inicial"},
         }
         nlu = {"_raw_user_text": "el lunes", "entities": {"date": "2026-06-10"}}
         resp = await booking_handler.handle_book_appointment(nlu, context)
 
-        assert "otro día" in resp.lower() or "disponibles" not in resp.lower() or "1." not in resp
+        assert "no tiene horarios disponibles" in resp.lower()
+        assert "seguir buscando" in resp.lower()
         assert "suggested_days" not in captured.get("pending_data", {})
+        assert captured["state"] == "booking_month"
+        assert captured["pending_data"]["calendar_month_offset"] == 0
+        assert resp.keyboard[-2][0]["callback_data"] == "month_next"
 
     asyncio.run(_run())
 
@@ -835,7 +888,7 @@ def test_user_selects_suggested_day(monkeypatch):
         captured = {}
 
         async def fake_get_services(_bid):
-            return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+            return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
         async def fake_get_availability(**_kwargs):
             return {
@@ -861,7 +914,7 @@ def test_user_selects_suggested_day(monkeypatch):
             "customer_id": 7,
             "customer_name": "Ana",
             "pending_data": {
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "suggested_days": [
                     {"date": "2026-06-11"},
                     {"date": "2026-06-12"},
@@ -893,7 +946,11 @@ def test_text_eight_selects_slot_8_on_page_0(monkeypatch):
         async def fake_update(_bid, _phone, payload):
             captured.update(payload)
 
+        async def fake_get_business(_business_id):
+            return {"name": "Mi negocio", "address": "Calle 1"}
+
         monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update)
+        monkeypatch.setattr(booking_handler.db_service, "get_business", fake_get_business)
 
         slots = [
             {
@@ -909,7 +966,7 @@ def test_text_eight_selects_slot_8_on_page_0(monkeypatch):
             "customer_id": 7,
             "customer_name": "Ana",
             "pending_data": {
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "service_id": 1,
                 "date": "2026-06-10",
                 "available_slots": slots,
@@ -939,7 +996,11 @@ def test_slot_selection_correct_on_page_2(monkeypatch):
         async def fake_update(_bid, _phone, payload):
             captured["pending"] = payload.get("pending_data", {})
 
+        async def fake_get_business(_business_id):
+            return {"name": "Mi negocio", "address": "Calle 1"}
+
         monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update)
+        monkeypatch.setattr(booking_handler.db_service, "get_business", fake_get_business)
 
         slots = [
             {
@@ -957,7 +1018,7 @@ def test_slot_selection_correct_on_page_2(monkeypatch):
             "customer_id": 7,
             "customer_name": "Ana",
             "pending_data": {
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "service_id": 1,
                 "date": "2026-06-10",
                 "available_slots": slots,
@@ -1021,7 +1082,7 @@ def test_double_booking_conflict_handled_gracefully(monkeypatch):
             "customer_name": "Ana",
             "pending_data": {
                 "service_id": 1,
-                "service": "Corte",
+                "service": "Servicio inicial",
                 "date": "2026-06-10",
                 "selected_slot": {
                     "start_time": "10:00 AM",
@@ -1034,8 +1095,57 @@ def test_double_booking_conflict_handled_gracefully(monkeypatch):
         nlu = {"_raw_user_text": "sí"}
         resp = await booking_handler.handle_booking_confirmation(nlu, context)
 
-        assert "reservado" in resp.lower() or "conflicto" in resp.lower() or "otra persona" in resp.lower()
+        assert "reservarse" in resp.lower() or "conflicto" in resp.lower() or "otra persona" in resp.lower()
         assert captured.get("state") == "awaiting_slot_selection"
         assert "created" not in str(resp).lower() or "confirmada" not in resp.lower()
 
     asyncio.run(_run())
+
+
+@pytest.mark.asyncio
+async def test_confirmation_when_sold_out_offers_dates_instead_of_empty_slot_grid(monkeypatch):
+    captured = {}
+
+    async def no_slots(**_kwargs):
+        return {"available_slots": []}
+
+    async def alternatives(**kwargs):
+        captured["search"] = kwargs
+        return [{"date": "2026-06-11"}]
+
+    async def fake_update(_business_id, _phone, payload):
+        captured["context"] = payload
+
+    async def should_not_create(*_args, **_kwargs):
+        raise AssertionError("A sold-out appointment must not be created")
+
+    monkeypatch.setattr(booking_handler.db_service, "get_availability", no_slots)
+    monkeypatch.setattr(booking_handler.db_service, "get_next_available_days", alternatives)
+    monkeypatch.setattr(booking_handler.db_service, "create_appointment", should_not_create)
+    monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update)
+
+    response = await booking_handler.handle_booking_confirmation(
+        {"_raw_user_text": "sí"},
+        {
+            "business_id": 1,
+            "phone_number": "w:1",
+            "customer_id": 9,
+            "customer_name": "Ana",
+            "pending_data": {
+                "service": "Consulta",
+                "service_id": 3,
+                "date": "2026-06-10",
+                "selected_slot": {
+                    "start_time": "10:00 AM",
+                    "start_datetime": "2026-06-10T10:00:00+00:00",
+                    "end_datetime": "2026-06-10T10:30:00+00:00",
+                },
+                "available_slots": [],
+            },
+        },
+    )
+
+    assert "se agotó" in response.lower()
+    assert response.keyboard[0][0]["callback_data"] == "day_2026-06-11"
+    assert captured["context"]["state"] == "awaiting_date"
+    assert captured["context"]["pending_data"]["suggested_days"] == [{"date": "2026-06-11"}]

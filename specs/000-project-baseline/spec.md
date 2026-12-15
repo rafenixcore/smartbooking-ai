@@ -17,7 +17,7 @@ Un desarrollador o agente nuevo puede leer la baseline y entender qué problema 
 
 **Acceptance Scenarios**:
 
-1. **Given** una persona nueva en el repo, **When** lee esta spec, **Then** entiende que SmartBooking AI agenda citas para negocios usando panel web, WhatsApp y Telegram.
+1. **Given** una persona nueva en el repo, **When** lee esta spec, **Then** entiende que SmartBooking AI agenda citas para negocios usando panel web y WhatsApp; Telegram está temporalmente pausado.
 2. **Given** documentos históricos que mencionan Django, **When** se consulta la baseline, **Then** queda claro que el backend vigente es FastAPI + SQLAlchemy.
 
 ---
@@ -53,8 +53,8 @@ Un desarrollador puede levantar o validar el proyecto localmente con Docker Comp
 ### Edge Cases
 
 - Documentos históricos pueden estar desactualizados; esta baseline tiene prioridad sobre `PROJECT_SUMMARY.txt` cuando haya contradicciones.
-- El README raíz antiguo menciona “Django API”; eso debe tratarse como rastro histórico mientras no se actualice por completo.
-- La disponibilidad real de WhatsApp, Telegram, OpenAI y SMTP depende de `.env`.
+- `PROYECTO_STATUS.md` conserva una fotografía histórica fechada; la baseline y el código verificado describen el estado vigente.
+- La disponibilidad de WhatsApp, OpenAI y SMTP depende de `.env`. Telegram permanece pausado mediante `TELEGRAM_ENABLED=false` por defecto.
 
 ## Requirements *(mandatory)*
 
@@ -63,7 +63,7 @@ Un desarrollador puede levantar o validar el proyecto localmente con Docker Comp
 - **FR-001**: La documentación MUST declarar que el backend vigente es `backend/api-backend` con FastAPI, SQLAlchemy async y Alembic.
 - **FR-002**: La documentación MUST declarar que el frontend vigente es React + Vite + TypeScript en `frontend/`.
 - **FR-003**: La documentación MUST declarar que PostgreSQL es la base de datos primaria local y de aplicación.
-- **FR-004**: La documentación MUST declarar que WhatsApp y Telegram son canales conversacionales soportados.
+- **FR-004**: La documentación MUST declarar el estado de cada canal; WhatsApp es el canal conversacional activo y Telegram está pausado en la fase actual.
 - **FR-005**: La documentación MUST declarar que OpenAI se usa para NLU/interpretación, no como autoridad para acciones críticas.
 - **FR-006**: La documentación MUST listar los módulos principales: auth, businesses, services, customers, appointments, schedules, dashboard, handlers, orchestrator y channel clients.
 - **FR-007**: La documentación MUST registrar que futuras funcionalidades deben partir de specs en `specs/`.

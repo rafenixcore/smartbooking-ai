@@ -8,6 +8,7 @@ import type {
   LoginResponse,
   Business,
   BusinessFormData,
+  BusinessReadiness,
   Service,
   ServiceFormData,
   Customer,
@@ -111,6 +112,10 @@ type RawBusiness = {
   address?: string | null
   latitude?: number | null
   longitude?: number | null
+  timezone?: string | null
+  min_booking_notice_minutes?: number | null
+  max_booking_advance_days?: number | null
+  appointment_start_increment_minutes?: number | null
   config_json?: Record<string, unknown> | null
   is_active?: boolean
   daily_notification_enabled?: boolean
@@ -127,6 +132,7 @@ type RawService = {
   buffer_minutes?: number
   price: number | string
   is_active?: boolean
+  buffer_configured?: boolean
 }
 
 type RawCustomer = {
@@ -134,7 +140,10 @@ type RawCustomer = {
   business_id: number
   name?: string | null
   phone_number: string
+  is_active?: boolean
 }
+
+type RawPage<T> = { items: T[]; total: number; offset: number; limit: number }
 
 type RawAppointment = {
   id: number
@@ -146,6 +155,16 @@ type RawAppointment = {
   reminder_24h_sent: boolean
   reminder_2h_sent: boolean
   created_at: string
+  service_name_snapshot?: string | null
+  duration_minutes_snapshot?: number | null
+  buffer_minutes_snapshot?: number | null
+  price_snapshot?: number | null
+  terms_source?: string
+  location_address_snapshot?: string | null
+  location_source?: string
+  operational_interval_confirmed?: boolean
+  customer?: { id: number; name?: string | null; phone?: string | null } | null
+  service?: { id: number; name?: string | null; duration_minutes?: number | null; price?: number | string | null } | null
 }
 
 type RawScheduleException = {
@@ -161,6 +180,7 @@ type RawScheduleException = {
   updated_at: string
   deleted_at?: string | null
   deleted_by?: number | null
+  resolution_json?: { appointments?: Array<Record<string, unknown>> } | null
 }
 
 const nowIso = () => new Date().toISOString()
@@ -177,7 +197,7 @@ const statusFromApi = (status: string): Appointment['status'] => {
     canceled: 'cancelled',
     completed: 'completed',
   }
-  return map[status] || 'pending'
+  return map[status] || 'unknown'
 }
 
 const statusToApi = (status: string): string => {
@@ -202,7 +222,10 @@ const mapBusiness = (raw: RawBusiness): Business => ({
   address: raw.address || undefined,
   latitude: raw.latitude || undefined,
   longitude: raw.longitude || undefined,
-  timezone: 'America/Santo_Domingo',
+  timezone: raw.timezone || 'America/Santo_Domingo',
+  min_booking_notice_minutes: raw.min_booking_notice_minutes ?? null,
+  max_booking_advance_days: raw.max_booking_advance_days ?? null,
+  appointment_start_increment_minutes: raw.appointment_start_increment_minutes ?? 15,
   config_json: raw.config_json || undefined,
   is_active: raw.is_active ?? true,
   daily_notification_enabled: raw.daily_notification_enabled ?? true,
@@ -219,6 +242,7 @@ const mapService = (raw: RawService): Service => ({
   description: raw.description || undefined,
   duration_minutes: raw.duration_minutes,
   buffer_minutes: raw.buffer_minutes ?? 0,
+  buffer_configured: raw.buffer_configured ?? false,
   price: String(raw.price ?? 0),
   is_active: raw.is_active ?? true,
   created_at: nowIso(),
@@ -233,18 +257,19 @@ const mapCustomer = (raw: RawCustomer): Customer => ({
   phone: raw.phone_number,
   email: undefined,
   notes: undefined,
-  is_active: true,
+  is_active: raw.is_active ?? true,
   created_at: nowIso(),
   updated_at: nowIso(),
 })
 
 const mapAppointment = (
   raw: RawAppointment,
-  customerById: Map<number, Customer>,
-  serviceById: Map<number, Service>
+  customerById: Map<number, Customer> = new Map(),
+  serviceById: Map<number, Service> = new Map()
 ): Appointment => {
   const customer = customerById.get(raw.customer_id)
   const service = serviceById.get(raw.service_id)
+  const termsVerified = raw.terms_source === 'new_agreed' || raw.terms_source === 'legacy_verified'
 
   return {
     id: raw.id,
@@ -252,23 +277,29 @@ const mapAppointment = (
     business_name: undefined,
     customer: {
       id: raw.customer_id,
-      name: customer?.name || ('Cliente #' + raw.customer_id),
-      phone: customer?.phone || '',
+      name: raw.customer?.name || customer?.name || ('Cliente #' + raw.customer_id),
+      phone: raw.customer?.phone || customer?.phone || '',
     },
     service: {
       id: raw.service_id,
-      name: service?.name || ('Servicio #' + raw.service_id),
-      duration_minutes: service?.duration_minutes || 30,
-      price: service?.price || '0',
+      name: raw.service_name_snapshot || raw.service?.name || (termsVerified ? service?.name || 'Servicio no identificado' : 'Términos del servicio no comprobados'),
+      duration_minutes: raw.duration_minutes_snapshot ?? raw.service?.duration_minutes ?? (termsVerified ? service?.duration_minutes ?? 0 : 0),
+      price: raw.price_snapshot !== undefined && raw.price_snapshot !== null
+        ? String(raw.price_snapshot)
+        : (raw.service?.price != null ? String(raw.service.price) : (termsVerified ? service?.price || '0' : '0')),
     },
     scheduled_at: raw.date,
     status: statusFromApi(raw.status),
-    notes: undefined,
     cancellation_notes: undefined,
     reminder_24h_sent: raw.reminder_24h_sent,
     reminder_2h_sent: raw.reminder_2h_sent,
     created_at: raw.created_at,
     updated_at: raw.created_at,
+    terms_source: raw.terms_source || 'legacy_unknown',
+    buffer_minutes_snapshot: raw.buffer_minutes_snapshot ?? undefined,
+    location_address_snapshot: raw.location_address_snapshot ?? undefined,
+    location_source: raw.location_source || 'legacy_unknown',
+    operational_interval_confirmed: raw.operational_interval_confirmed ?? false,
   }
 }
 
@@ -285,25 +316,8 @@ const mapScheduleException = (raw: RawScheduleException): ScheduleException => (
   updated_at: raw.updated_at,
   deleted_at: raw.deleted_at ?? null,
   deleted_by: raw.deleted_by ?? null,
+  resolution_json: raw.resolution_json ?? null,
 })
-
-async function fetchCustomersAndServicesMaps(businessId: number): Promise<{
-  customerById: Map<number, Customer>
-  serviceById: Map<number, Service>
-}> {
-  const [customersRes, servicesRes] = await Promise.all([
-    api.get<RawCustomer[]>('/businesses/' + businessId + '/customers'),
-    api.get<RawService[]>('/businesses/' + businessId + '/services'),
-  ])
-
-  const customers = customersRes.data.map(mapCustomer)
-  const services = servicesRes.data.map(mapService)
-
-  return {
-    customerById: new Map(customers.map((c) => [c.id, c])),
-    serviceById: new Map(services.map((s) => [s.id, s])),
-  }
-}
 
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
@@ -609,9 +623,16 @@ export const platformAPI = {
 }
 
 export const businessAPI = {
-  list: async (): Promise<Business[]> => {
-    const response = await api.get<RawBusiness[]>('/businesses/')
-    return response.data.map(mapBusiness)
+  list: async (offset = 0, limit = 50, q?: string, isActive?: boolean) => {
+    const response = await api.get<RawPage<RawBusiness>>('/businesses/', { params: { offset, limit, q, is_active: isActive } })
+    return {
+      results: response.data.items.map(mapBusiness),
+      count: response.data.total,
+      offset: response.data.offset,
+      limit: response.data.limit,
+      next: response.data.offset + response.data.items.length < response.data.total ? String(response.data.offset + response.data.limit) : null,
+      previous: response.data.offset > 0 ? String(Math.max(0, response.data.offset - response.data.limit)) : null,
+    }
   },
 
   create: async (data: BusinessFormData): Promise<Business> => {
@@ -629,8 +650,14 @@ export const businessAPI = {
     return mapBusiness(response.data)
   },
 
-  update: async (id: number, data: Partial<Business>): Promise<Business> => {
+  readiness: async (id: number): Promise<BusinessReadiness> => {
+    const response = await api.get<BusinessReadiness>('/businesses/' + id + '/readiness')
+    return response.data
+  },
+
+  update: async (id: number, data: Partial<Business>, addressDecisions?: Record<number, string>): Promise<Business> => {
     const payload: Record<string, unknown> = { ...data }
+    if (addressDecisions) payload.address_appointment_decisions = addressDecisions
     delete payload.category
     if ('phone' in payload) {
       payload.phone_number = payload.phone
@@ -643,6 +670,20 @@ export const businessAPI = {
 
     const response = await api.patch<RawBusiness>('/businesses/' + id, payload)
     return mapBusiness(response.data)
+  },
+}
+
+export const ownerTravelAPI = {
+  get: async (): Promise<{ travel_minutes: number | null }> => {
+    const response = await api.get<{ travel_minutes: number | null }>('/businesses/owner/travel-margin')
+    return response.data
+  },
+  update: async (travel_minutes: number | null): Promise<{ travel_minutes: number | null }> => {
+    const response = await api.patch<{ travel_minutes: number | null }>(
+      '/businesses/owner/travel-margin',
+      { travel_minutes },
+    )
+    return response.data
   },
 }
 
@@ -703,7 +744,10 @@ export const servicesAPI = {
 export const customersAPI = {
   list: async (
     businessId?: number,
-    _page?: number
+    offset = 0,
+    limit = 50,
+    q?: string,
+    isActive?: boolean,
   ): Promise<PaginatedResponse<Customer>> => {
     if (!businessId) {
       return {
@@ -711,17 +755,23 @@ export const customersAPI = {
         next: null,
         previous: null,
         results: [],
+        offset,
+        limit,
       }
     }
 
-    const response = await api.get<RawCustomer[]>('/businesses/' + businessId + '/customers')
-    const results = response.data.map(mapCustomer)
+    const response = await api.get<RawPage<RawCustomer>>('/businesses/' + businessId + '/customers', {
+      params: { offset, limit, q, is_active: isActive },
+    })
+    const results = response.data.items.map(mapCustomer)
 
     return {
-      count: results.length,
-      next: null,
-      previous: null,
+      count: response.data.total,
+      next: offset + results.length < response.data.total ? String(offset + limit) : null,
+      previous: offset > 0 ? String(Math.max(0, offset - limit)) : null,
       results,
+      offset: response.data.offset,
+      limit: response.data.limit,
     }
   },
 
@@ -755,9 +805,25 @@ export const customersAPI = {
       {
         name: data.name,
         phone_number: data.phone,
+        ...(data.is_active !== undefined ? { is_active: data.is_active } : {}),
       }
     )
     return mapCustomer(response.data)
+  },
+
+  merge: async (
+    businessId: number,
+    payload: {
+      primary_customer_id: number
+      duplicate_customer_ids: number[]
+      primary_name?: string
+    }
+  ): Promise<{ appointments_moved: number; waitlist_entries_moved: number }> => {
+    const response = await api.post(
+      `/businesses/${businessId}/customers/merge`,
+      payload
+    )
+    return response.data
   },
 
   delete: async (id: number, businessId?: number): Promise<void> => {
@@ -771,38 +837,46 @@ export const customersAPI = {
 }
 
 export const appointmentsAPI = {
+  listPage: async (
+    businessId?: number,
+    dateFrom?: string,
+    dateTo?: string,
+    status?: string,
+    offset = 0,
+    limit = 50,
+    q?: string,
+  ): Promise<PaginatedResponse<Appointment>> => {
+    if (!businessId) return { count: 0, next: null, previous: null, results: [], offset, limit }
+    const params: Record<string, string | number> = { offset, limit }
+    if (dateFrom) params.date_from = dateFrom
+    if (dateTo) params.date_to = dateTo
+    if (status && status !== 'all') params.status = statusToApi(status)
+    if (q?.trim()) params.q = q.trim()
+    const response = await api.get<RawPage<RawAppointment>>('/businesses/' + businessId + '/appointments', { params })
+    const results = response.data.items.map((raw) => mapAppointment(raw))
+    return {
+      count: response.data.total,
+      next: offset + results.length < response.data.total ? String(offset + limit) : null,
+      previous: offset > 0 ? String(Math.max(0, offset - limit)) : null,
+      results,
+      offset: response.data.offset,
+      limit: response.data.limit,
+    }
+  },
+
   list: async (
     businessId?: number,
     dateFrom?: string,
     dateTo?: string,
     status?: string
   ): Promise<Appointment[]> => {
-    if (!businessId) return []
-
-    const params: Record<string, string> = {}
-    if (dateFrom) params.date_from = dateFrom
-    if (dateTo) params.date_to = dateTo
-    if (status) params.status = statusToApi(status)
-
-    const [appointmentsRes, lookups] = await Promise.all([
-      api.get<RawAppointment[]>('/businesses/' + businessId + '/appointments', { params }),
-      fetchCustomersAndServicesMaps(businessId),
-    ])
-
-    return appointmentsRes.data.map((raw) =>
-      mapAppointment(raw, lookups.customerById, lookups.serviceById)
-    )
+    return (await appointmentsAPI.listPage(businessId, dateFrom, dateTo, status)).results
   },
 
   get: async (id: number, businessId?: number): Promise<Appointment> => {
     if (!businessId) throw new Error('businessId is required')
-
-    const [appointmentRes, lookups] = await Promise.all([
-      api.get<RawAppointment>('/businesses/' + businessId + '/appointments/' + id),
-      fetchCustomersAndServicesMaps(businessId),
-    ])
-
-    return mapAppointment(appointmentRes.data, lookups.customerById, lookups.serviceById)
+    const appointmentRes = await api.get<RawAppointment>('/businesses/' + businessId + '/appointments/' + id)
+    return mapAppointment(appointmentRes.data)
   },
 
   create: async (
@@ -820,13 +894,25 @@ export const appointmentsAPI = {
       payload
     )
 
-    const lookups = await fetchCustomersAndServicesMaps(data.business)
-    return mapAppointment(response.data, lookups.customerById, lookups.serviceById)
+    return mapAppointment(response.data)
+  },
+
+  reviewLegacyInterval: async (
+    id: number,
+    businessId: number,
+    duration_minutes: number,
+    buffer_minutes: number
+  ): Promise<Appointment> => {
+    const response = await api.post<RawAppointment>(
+      '/businesses/' + businessId + '/appointments/' + id + '/review-legacy-interval',
+      { duration_minutes, buffer_minutes }
+    )
+    return mapAppointment(response.data)
   },
 
   update: async (
     id: number,
-    data: Partial<AppointmentFormData>,
+    data: Partial<AppointmentFormData> & { status?: string },
     businessId?: number
   ): Promise<Appointment> => {
     if (!businessId) throw new Error('businessId is required')
@@ -835,14 +921,14 @@ export const appointmentsAPI = {
     if (data.scheduled_at) payload.scheduled_at = data.scheduled_at
     if (data.customer_id !== undefined) payload.customer_id = Number(data.customer_id)
     if (data.service_id !== undefined) payload.service_id = Number(data.service_id)
+    if (data.status !== undefined) payload.status = statusToApi(data.status)
 
     const response = await api.patch<RawAppointment>(
       '/businesses/' + businessId + '/appointments/' + id,
       payload
     )
 
-    const lookups = await fetchCustomersAndServicesMaps(businessId)
-    return mapAppointment(response.data, lookups.customerById, lookups.serviceById)
+    return mapAppointment(response.data)
   },
 
   delete: async (id: number, businessId?: number): Promise<void> => {
@@ -858,8 +944,7 @@ export const appointmentsAPI = {
       {}
     )
 
-    const lookups = await fetchCustomersAndServicesMaps(businessId)
-    return mapAppointment(response.data, lookups.customerById, lookups.serviceById)
+    return mapAppointment(response.data)
   },
 
   getAvailability: async (params: AvailabilityParams): Promise<AvailabilityResponse> => {
@@ -900,10 +985,14 @@ export const scheduleAPI = {
   },
 
   create: async (
-    data: ScheduleFormData & { business: number }
+    data: ScheduleFormData & { business: number },
+    confirmConflicts = false,
   ): Promise<ScheduleRule> => {
     const { business, ...ruleData } = data
-    const response = await api.post<any>('/schedule-rules/', ruleData, {
+    const response = await api.post<any>('/schedule-rules/', {
+      ...ruleData,
+      confirm_conflicts: confirmConflicts,
+    }, {
       params: { business_id: business },
     })
 
@@ -944,7 +1033,16 @@ export const scheduleAPI = {
   },
 
   createException: async (
-    data: ScheduleExceptionFormData & { business: number }
+    data: ScheduleExceptionFormData & {
+      business: number
+      confirm_conflicts?: boolean
+      appointment_decisions?: Array<{
+        appointment_id: number
+        action: 'keep' | 'cancel' | 'reschedule'
+        new_start?: string
+        manual_contact_confirmed?: boolean
+      }>
+    }
   ): Promise<ScheduleException> => {
     const { business, ...payload } = data
     const response = await api.post<RawScheduleException>('/schedule-exceptions/', payload, {

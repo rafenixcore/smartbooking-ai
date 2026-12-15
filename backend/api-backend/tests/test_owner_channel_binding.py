@@ -1,5 +1,3 @@
-from datetime import datetime, timezone
-
 import pytest
 from fastapi import HTTPException
 
@@ -49,39 +47,24 @@ def test_owner_start_payload_helpers():
 
 
 @pytest.mark.asyncio
-async def test_owner_telegram_activation_endpoint_returns_prefixed_payload(monkeypatch):
-    business = Business(id=3, owner_id=_Owner.id, name="Demo", phone_number="8090000000")
+async def test_owner_telegram_activation_is_disabled(monkeypatch):
+    monkeypatch.setattr(businesses_api.config, "TELEGRAM_ENABLED", False)
 
-    async def fake_snapshot(*_args, **_kwargs):
-        return {
-            "status": "ok",
-            "activation_token": "abc123owner",
-            "payload": "owner_abc123owner",
-            "activation_expires_at": datetime.now(timezone.utc),
-            "has_active_binding": False,
-        }
+    with pytest.raises(HTTPException) as exc:
+        await businesses_api.get_owner_telegram_activation(
+            3,
+            db=_FakeDb(None),
+            current_owner=_Owner(),
+        )
 
-    monkeypatch.setattr(businesses_api.config, "TELEGRAM_BOT_USERNAME", "SmartBookingBot")
-    monkeypatch.setattr(
-        businesses_api,
-        "get_owner_telegram_activation_snapshot",
-        fake_snapshot,
-    )
-
-    out = await businesses_api.get_owner_telegram_activation(
-        3,
-        db=_FakeDb(business),
-        current_owner=_Owner(),
-    )
-
-    assert out.payload == "owner_abc123owner"
-    assert out.deep_link.endswith("?start=owner_abc123owner")
-    assert out.has_active_binding is False
+    assert exc.value.status_code == 410
+    assert "temporalmente desactivado" in exc.value.detail
 
 
 @pytest.mark.asyncio
 async def test_owner_telegram_activation_rejects_multiple_inherited_businesses(monkeypatch):
     business = Business(id=3, owner_id=_Owner.id, name="Demo", phone_number="8090000000")
+    monkeypatch.setattr(businesses_api.config, "TELEGRAM_ENABLED", True)
 
     async def fake_snapshot(*_args, **_kwargs):
         return {"status": "requires_support", "business_count": 2}

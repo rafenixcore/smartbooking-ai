@@ -51,7 +51,7 @@ Estados: `PENDIENTE` · `EN CURSO` · `HECHO` · `DIFERIDO` · `DESCARTADO`
 | 5 | Parar el servicio si el MVP se pausa | PENDIENTE | Decisión del usuario. Ahorro real ~$0.22/mes |
 | 6 | `AI_ENABLED=false` explícito en Railway | HECHO | Estaba off solo por default del código |
 | 7 | Sentry: activar o asumir ceguera ante errores | PENDIENTE | `SENTRY_DSN` ausente → $0 de costo, cero monitoreo |
-| 8 | Verificar migraciones Alembic aplicadas en Neon | HECHO | `alembic_version = f5b6ae5f0595` = head |
+| 8 | Verificar migraciones Alembic aplicadas en Neon | HECHO | Verificación de solo lectura 2026-12-15: producción está en `d9f0a1b2c3d4`; el código local llega a `ca1400000001` (16 revisiones posteriores, una sola cabeza). No se aplicaron migraciones externas. |
 
 ### Higiene
 
@@ -70,16 +70,62 @@ Estados: `PENDIENTE` · `EN CURSO` · `HECHO` · `DIFERIDO` · `DESCARTADO`
 
 | # | Tarea | Estado | Notas |
 |---|-------|--------|-------|
-| 15 | Recordatorios y configuración guiada de WhatsApp | **DIFERIDO** (2026-11-09) | Se conserva para una fase posterior: recordatorio único a 24 horas, alta/estado guiado del canal y explicación de tarifas al dueño. La contabilidad de mensajes necesaria para métricas de administración se planificó en #16. |
-| 16 | UI, acceso por invitación, recuperación y administración de plataforma | **EN CURSO** (2026-11-10) | Neon migrado a `c8e3d4f5a601` con respaldo restaurado. Railway/Vercel desplegados; rutas, CORS y API verificados. Primera cuenta administradora creada, recuperación entregada y consumida; usuario confirmó acceso al panel y Neon registra una sesión activa. T017 cerrada con prueba local de expiración; T033 aún requiere recorrido de invitación/alta y métricas con datos de prueba identificados. |
+| 15 | Recordatorios y configuración guiada de WhatsApp | **EN CURSO** (2026-12-15) | T035 implementada localmente: un aviso cercano a 24h por versión de cita, recalculado al reprogramar. Cron #2 sigue apagado; no se desplegó ni se envían avisos. Alta guiada y explicación de tarifas al dueño quedan pendientes. La contabilidad de mensajes se planificó en #16. |
+| 16 | UI, acceso por invitación, recuperación y administración de plataforma | **EN CURSO** (2026-11-10) | Fase 007 desplegada; acceso admin y recuperación verificados. T033 cerrada el 2026-12-15: invitación real recibida/aceptada, enlace consumido rechazado al reutilizarlo, negocio creado y aislado para el dueño, suspensión bloqueó acceso y reactivación lo restauró. Pruebas locales T010/T013/T019/T020 y T040 ya cubrían reenvío, reanudación, auditoría y métricas sintéticas. Producción no tenía historial; panel mostró 0 citas/clientes/mensajes y costo “No disponible”. Queda #67 (mensaje de teléfono duplicado); multi-negocio aún espera despliegue de 010 (#33). |
 | 18 | Corregir hallazgos de seguridad y consistencia de T035 | **HECHO** (2026-11-09) | R1–R6 corregidos y probados localmente tras autorización explícita del usuario. Límite `/admin` confirmado: 5 fallos/correo y 20/IP por hora. Nuevas migraciones `b7c2f3e4d590` y `c8e3d4f5a601`; ver `specs/007-platform-admin-access-ui/security-review.md`. Producción no modificada. |
 | 20 | Generalizar producto para negocios que trabajan con citas | **EN CURSO** (2026-11-10) | Se reemplazaron las referencias de tijeras en UI y mensajes runtime, y se hizo genérico el ejemplo del prompt y de arquitectura. Sigue pendiente comprobar si el negocio demo sectorial anotado en este WORKLOG continúa en producción y decidir su tratamiento. |
 | 21 | WhatsApp multi-negocio desde `/admin` y pausa temporal de Telegram | **HECHO** (2026-11-10) | Backend Railway `8bf3b5cb-955d-4b85-aee8-aab66b1acd24` y frontend Vercel `dpl_6XEKqWdQknRUYSoGaxjLLGPhrXRy` publicados; migración `d9f0a1b2c3d4` aplicada y `/admin` HTTP 200. `TELEGRAM_ENABLED=false` configurado. Método de pago excluido. |
 | 22 | Corregir UX del formulario de credenciales WhatsApp en `/admin` | **HECHO** (2026-11-11) | Botón “Guardar credenciales” deshabilitado sin cambios; validación numérica 5–64 en cliente y servidor; mensajes distintos para campos incompletos, formato y conflicto; el 422 del backend ya se muestra en la UI; vaciar ambos pide confirmación. Ver entrada del 2026-11-11. |
+| 23 | Auditoría integral de producto, flujos y decisiones previa al plan | **HECHO** (2026-11-18) | Informe integral y banco de 18 decisiones guardados en `docs/AUDITORIA_INTEGRAL_CITAS_2026-11-18.md` y `docs/BANCO_DECISIONES_CITAS_2026-11-18.md`. No se implementó producto ni se tocó producción. |
+| 24 | Especificar correcciones de citas y ordenar tareas por Luna/Sol | **HECHO** (2026-11-19) | Nueva spec 010 y 38 tareas: 33 Luna, 5 Sol; decisiones D01–D18 siguen pendientes, sin implementación ni despliegue. |
+| 25 | Incorporar decisiones de producto a la spec 010 | **HECHO** (2026-11-19) | D01–D23 registradas; spec y 41 tareas ajustadas a varios negocios por dueño con un WhatsApp, agenda global, traslado y pagos diferidos. Sin código ni despliegue. |
+| 26 | Cerrar reglas de antelación, incrementos, preparación, traslado, notas y corrección de estado | **HECHO** (2026-11-19) | Decisiones D24–D30 registradas y reflejadas en spec 010 y tareas; sin implementación. |
+| 27 | Resolver discrepancias entre spec y tareas de la fase 010 | **HECHO** (2026-11-19) | Alineadas la prueba final de US8, administración del número compartido, comprobación real de WhatsApp, confirmación inicial, servicios existentes y caso sin negocios activos. Solo documentación; ver registro de cambios. |
+| 28 | Cerrar ambigüedades restantes y plan técnico de la fase 010 | **HECHO** (2026-11-19) | Términos de citas históricas, dirección opcional y teléfono de contacto compartido definidos en spec/tareas; plan y artefactos de diseño 010 creados. T001–T003 y aprobación de tareas siguen siendo puertas previas a código. |
+| 29 | Cerrar reglas finales de citas confirmadas y preparar fase 010 | **HECHO** (2026-11-19) | SC-09 distingue términos históricos comprobables; D31–D32 resuelven cambios de traslado y dirección con citas futuras; la fase 010 quedó seleccionada para Spec Kit. T001–T003 siguen como primeras tareas de diseño e inventario antes de programar. |
+| 30 | Exigir cambio de modelo antes de tareas Luna/Sol | **HECHO** (2026-11-19) | Regla persistente en AGENTS.md y explícita en tareas 010: detenerse si el modelo activo no coincide con el asignado y pedir al usuario el cambio antes de ejecutar. |
+| 31 | Completar T001–T002 de la fase 010 | **HECHO** (2026-11-19) | T001 formalizó las reglas; T002 inventarió Neon en solo lectura: 10 citas pasadas según `date` guardado, 9 confirmadas/1 cancelada, cero futuras activas, cero bloqueos, términos/dirección/hora local originales no comprobables por cita. Tres fechas preceden a `created_at`; ver research R8. T003 se completó en #32. |
+| 32 | Completar T003, diseño técnico de fase 010 | **HECHO** (2026-11-19) | Sol; solo documentación. Plan técnico, investigación R9 y consistencia con modelo/contratos/tareas revisados. No se implementó código ni se modificó Neon. |
+| 33 | Ejecutar bloque 1 de implementación de fase 010 | **EN CURSO** (2026-11-19) | T004–T034, T036, T038–T041 y T043 completadas; T035 se cerró localmente el 2026-12-15 bajo WORKLOG #15. El usuario autorizó prueba controlada en producción el 2026-12-15 porque aún no hay clientes. Neon está en `d9f0a1b2c3d4` frente al head local `ca1400000001` (16 migraciones pendientes). Copia de recuperación `pre010-prod-restore-20261215` (`br-round-morning-aylicr4n`, parent LSN `0/27C7200`) cotejada con producción; compute suspendido, sin protección por limitación del plan. La rama temporal `test010-migrations-20261215` (`br-steep-paper-ayjjv46r`) pasó upgrade → downgrade a `d9f0a1b2c3d4` → upgrade a `ca1400000001` en PostgreSQL 18; retuvo conteos/fingerprint de 6 negocios, 6 clientes, 158 eventos y 10 citas, con 0 citas futuras activas. Compute suspendido; rama expira 2026-12-16T14:30Z. Revisión local del paquete: backend 542 aprobadas/117 omitidas por falta de `TEST_DATABASE_URL`; frontend Vitest 77/77, Playwright 4/4, build, ESLint (0 errores/33 avisos), `tsc --noEmit`, `compileall`, `alembic heads` y `git diff --check` aprobados. Se corrigieron fixtures que no seguían contratos actuales y un fallback de nombre de servicio verificado; ver última entrada. Paquete en Git: 107 archivos rastreados modificados y 55 nuevos; falta cerrar la delimitación, publicar/migrar el código autorizado, luego smoke test HTTP y prueba real del canal. |
+| 34 | Implementar vínculo WhatsApp por dueño de fase 010 (T008) | **HECHO** (2026-11-19) | Sol; vínculo único por dueño/Phone Number ID, migración reversible de vínculos heredados, resolución de negocios activos, atribución de estados de Meta al negocio emisor y barrera previa a selección. Menú/selección completados por T009 en #35. Sin despliegue ni migración externa. |
+| 35 | Completar administración del vínculo y selección WhatsApp multi-negocio (T042/T009) | **HECHO** (2026-11-19) | Luna; `/admin` muestra el negocio que tiene el vínculo y confirma la reasignación; el webhook permite elegir/cambiar negocio, revalida selección por versión/estado y pagina listas. El estado de selección vive separado del contexto tenant. Migración PostgreSQL 16 local verificada; no se desplegó ni se modificó Neon/Railway/producción. |
+| 36 | Caracterizar discrepancias de fecha y hora de fase 010 (T010) | **HECHO** (2026-11-19) | Luna; pruebas de contrato para fecha inválida, entrada manual/guided sin zona, offset, bloqueo horario, límites de día, zona del navegador y consulta “hoy” del dashboard. Los casos defectuosos fallan actualmente por diseño y quedan para T012; no se cambió producto. Siguiente T011 requiere Sol. |
+| 37 | Preparar mapeo horario histórico de fase 010 (T011) | **HECHO** (2026-11-19) | Sol; preflight puro y probado para citas/bloqueos con evidencia individual y zona original, preservación del valor almacenado, conteos/horas de muestra y reversión documentada. Inventario T002: 10 citas sin prueba para conversión y 0 bloqueos. No hubo DDL, escritura externa ni migración real. Siguiente T012 requiere Luna. |
+| 38 | Unificar el contrato temporal por zona de negocio (T012) | **HECHO** (2026-11-19) | Luna; cambio de zona retorna 409 mientras existan citas futuras activas y se habilita después de resolverlas. El usuario eligió bloquear hasta revisar citas. Cobertura focal y build pasan; sin migración histórica ni despliegue. |
+| 39 | Proteger capacidad global del dueño y referencias de citas (T014) | **HECHO** (2026-11-19) | Sol; operación transaccional con bloqueo por dueño, ocupaciones GiST y rutas REST de creación, cambio y cancelación. Se retiró unicidad servicio/fecha que impedía re-reservar tras cancelar. Diez casos focales pasan; Alembic upgrade/downgrade/upgrade en base vacía. T015 conectará WhatsApp; T021 revisará legado. Sin despliegue. |
+| 40 | Unificar panel y WhatsApp en la operación de citas (T015) | **HECHO** (2026-11-19) | Luna; la capa del bot usa T014 al crear, reprogramar y cancelar; la disponibilidad respeta la capacidad global y el traslado aún no configurado bloquea el segundo negocio temporalmente. Conflictos al reservar/reprogramar ofrecen opciones nuevas. 11 pruebas focales y `compileall` pasan; la suite extensa requiere PostgreSQL local porque `postgres` no resuelve en este entorno. Sin cambios externos. |
+| 41 | Configurar anticipación y permitir navegar fechas futuras (T016) | **HECHO** (2026-11-19) | Luna; mínimos por negocio (horas, guardados en minutos) y máximos por negocio (días), vacíos por defecto. Disponibilidad y mutaciones aplican ambas reglas. El menú de fechas pagina de tres meses en tres sin tope comercial. 18 pruebas backend, 4 pruebas de Configuración y build frontend pasan. No se ejecutaron migraciones externas. |
+| 42 | Configurar y aplicar margen de traslado del dueño (T017) | **HECHO** (2026-11-19) | Luna; margen único del dueño, requerido para reservas en sedes adicionales; se aplica en ambos sentidos en disponibilidad, creación y reprogramación. Aumento incompatible devuelve citas afectadas y conserva el ajuste previo. 11 integraciones de capacidad/traslado pasan; migración downgrade/upgrade, 24 pruebas focales y 6 de UI pasan; build aprobado. Solo PostgreSQL descartable local; sin Neon/Railway/producción. |
+| 43 | Detectar solapamiento de horarios entre negocios (T018) | **HECHO** (2026-11-19) | Comparación semanal de intervalos entre zonas IANA y aviso de citas futuras que quedarían fuera. El dueño corrige o confirma; no se toca ninguna cita. Integración PostgreSQL 16 descartable verifica preview, confirmación y rechazo posterior de doble reserva. 1 prueba UI y build pasan. Sin cambios externos. |
+| 44 | Cubrir archivo de clientes/servicios y términos históricos (T019) | **HECHO** (2026-11-19) | PostgreSQL 16 descartable confirma que archivar conserva citas pasadas/futuras; editar servicio cambia la relación de catálogo, no conserva evidencia de términos históricos; la ocupación activa permanece en el intervalo inicial. T021 ahora registra snapshots nuevos y etiqueta estos registros previos como no comprobados. Sin cambios externos. |
+| 45 | Guardar términos de cita y revisar intervalos heredados (T021) | **HECHO** (2026-11-19) | Snapshots de servicio/dirección al reservar; términos antiguos quedan desconocidos; las citas futuras activas desconocidas bloquean el día local con traslado, hasta revisión explícita del dueño en panel/API. Validado en PostgreSQL 16 descartable. Sin despliegue ni migración externa. |
+| 46 | Exigir decisión por cita al cerrar fecha o franja (T022) | **HECHO** (2026-11-19) | Vista previa parcial, decisión por cada cita (conservar/cancelar/reprogramar), confirmación de contacto manual para cambios, reprogramación bajo disponibilidad/capacidad y resolución persistida en cierre. Integraciones PostgreSQL y UI pasan. Sin cambios externos. |
+| 47 | Configurar incremento por negocio y elección explícita de preparación (T023) | **HECHO** (2026-11-19) | Incremento inicial 15 editable; servicios heredados bloqueados hasta que el dueño elija su preparación; 0 es válido si se selecciona. Alineado spec 006: límite 09:40 y paso 15 ofrece 09:45. Integraciones, motor, UI/build pasan; cron intacto. Sin despliegue ni migración externa. |
+| 48 | Caracterizar suspensión en WhatsApp y recordatorios (T024) | **HECHO** (2026-11-19) | La selección de sede suspendida se invalida antes de datos tenant; el recordatorio aún incluye negocios suspendidos, reproducido como `xfail` para T027. Sin despliegue. |
+| 49 | Caracterizar duplicados, fallas y respuesta Meta perdida (T025) | **HECHO** (2026-11-19) | Dos fallas previas reproducidas; T026 ya corrigió selección duplicada y reintento previo a mutación. Entrega Meta ambigua queda marcada para conciliación. Sin despliegue. |
+| 50 | Persistir idempotencia y recuperación de WhatsApp (T026) | **HECHO** (2026-11-19) | Evento global, resultado de cita atómico e intención saliente durable con entrega desconocida sin reenvío. 61 pruebas focales y migración reversible pasan en PostgreSQL descartable. T027 continúa integración de suspensión y operación. Sin cambios externos. |
+| 51 | Integrar suspensión, recuperación y medición operativa del canal (T027) | **HECHO** (2026-11-19) | Recordatorios excluyen negocios suspendidos; resumen interno protegido contabiliza estados pendientes/atascados/recuperables/completados/desconocidos sin PII; reintentos desconocidos no se reenvían. 58 pruebas pasan; 20 pruebas que requieren PostgreSQL local se omitieron porque el socket Docker no está disponible en este entorno. T028 inicia dentro del mismo modelo. Sin despliegue ni migración externa. |
+| 52 | Desactivar interpretación IA y atajos de texto libre en WhatsApp (T028) | **HECHO** (2026-11-19) | Se quitó NLU como fallback de clientes en WhatsApp/Telegram, se retiraron atajos de reserva/consulta por texto y promesas de lenguaje natural; el texto inesperado vuelve al menú o mantiene el flujo con navegación. Cuotas no interrumpen turnos iniciados. 71 pruebas focales pasan. |
+| 53 | Pedir servicio antes de ofrecer horas y revalidar la selección (T029) | **HECHO** (2026-11-19) | No se usa servicio predeterminado ni se consulta disponibilidad sin servicio; agotamiento ofrece fechas navegables; confirmación revalida y la escritura transaccional protege conflictos. 27 pruebas focales pasan. |
+| 54 | Distinguir horario no configurado de día cerrado y confirmar horario inicial (T030) | **HECHO** (2026-11-19) | Luna; sin reglas semanales se elimina 09:00–18:00 implícito; el backend diferencia día no configurado de día cerrado y mantiene aperturas explícitas por excepción. El dueño termina el perfil en la pantalla de horarios; días sin regla se muestran sin abrir ni horas ficticias. El bot avisa si no hay horario para ese día. Frontend 3 pruebas, build, `compileall` y diff check pasan; sin migración/despliegue. El alta todavía permite entrar al panel sin guardar horario, y la creación manual desde panel/API requiere validación explícita en T039. |
+| 55 | Normalizar teléfonos y resolver duplicados de clientes (T031) | **HECHO** (2026-11-19) | Normalización de presentación por negocio sin inferir prefijo de país; selección explícita de ficha principal, transferencia transaccional de citas/lista de espera, archivo de secundarias y evento auditable. Bot no selecciona coincidencia arbitraria. Migración local verificada; sin despliegue. |
+| 56 | Aplicar estados válidos y corrección auditable de citas (T032) | **HECHO** (2026-11-19) | Estados cerrados y transiciones centrales; finalización solo tras duración + preparación; reactivación revisa capacidad atómicamente y deja auditoría. PostgreSQL local focal y build verificados; la suite tenant amplia tiene fallos anteriores por conexión global no configurada. Sin despliegue. |
+| 57 | Identificar negocio/dirección y resultado de avisos de cita (T034) | **HECHO** (2026-11-19) | Confirmaciones/cambios/cancelaciones guiados usan nombre del negocio y dirección snapshot. Panel y menú del dueño informan que no se envió aviso y piden contacto manual. No existe prueba persistida de canal ni plantilla de cambio; automatización se condiciona a T039 y plantilla Utility aprobada. Sin despliegue. |
+| 58 | Revisar y aplicar cambios de dirección a citas futuras (T043) | **HECHO** (2026-11-19) | T043 [Luna]. Revisión por cita, decisiones explícitas, snapshots elegidos en transacción, protección contra revisión obsoleta; contacto manual hasta T039. Ver registro de cambios. |
+| 59 | Separar límites de acceso, API y webhook (T036) | **HECHO** (2026-11-19) | T036 [Luna]. Contadores atómicos PostgreSQL con HMAC, acceso/API/webhook separados, cuotas por día local y limpieza a 90 días; migración y concurrencia verificadas en PostgreSQL 16 descartable. |
+| 60 | Paginar y filtrar listados del panel y del menú (T038) | **HECHO** (2026-11-19) | T038 [Luna]. API y panel paginan negocios/clientes/citas, buscan en servidor y reciben resúmenes anexos por cita; selector filtra suspendidos y tolera estado persistido antiguo. Menú WhatsApp muestra páginas de hasta 20 con navegación anterior/siguiente; métricas diarias agregan en SQL sin truncamiento de 500 filas. Frontend: 5 pruebas focales y build; backend: 24 pruebas focales y `compileall`. Sin cambios externos. Ver registro de cambios. |
+| 61 | Preparación verificable del canal y reservas manuales (T039) | **HECHO** (2026-11-19) | T039 [Luna]. Panel separa preparación manual/WhatsApp con estado por negocio; prueba de WhatsApp exige evento completado con salida aceptada, negocio/número actuales y fecha posterior al cambio del vínculo. La operación común de reserva/cambio/restauración rechaza fechas fuera de horario o dentro de cierres. 14 pruebas backend focales, 10 frontend, build, compileall y diff check; sin migración DB ni cambios externos. Ver registro de cambios. |
+| 62 | Recorrido transversal de invitación, alta, permisos y métricas (T040) | **HECHO** (2026-11-19) | T040 [Luna]. PostgreSQL 16 local `smartbooking_migration_test_t040`: 35 backend, 15 UI y 2 E2E aprobados con datos sintéticos. En ese momento no se envió invitación por Resend ni se hizo recorrido real; T033 se cerró el 2026-12-15 tras el recorrido real registrado en la fase 007. Contenedor eliminado, socket temporal ausente; sin cambios externos. Ver registro. |
+| 63 | Recorrido final US1–US8 y decisión de despliegue (T041) | **HECHO** (2026-11-19) | PostgreSQL 16 descartable: 149 pruebas de integración/regresión aprobadas, 1 prueba de migración omitida por requerir `TEST_MIGRATION_DATABASE_URL` (upgrade/downgrade/re-upgrade ya está en T008/T039). Criterio y bloqueos previos a despliegue en el quickstart. No se probó Meta real ni se tocaron datos externos. T035 diferida. |
+| 64 | Reparar carpeta temporal de Claude Code | **HECHO** (2026-11-22) | El registro de VS Code confirmó que el ajuste local del proyecto se ignoraba. `CLAUDE_CODE_TMPDIR` se movió a `~/.claude/settings.json` y apunta a `~/.claude/tmp` (UID 1000, modo 700); se eliminó el ajuste local inválido. El binario 2.1.328 de la extensión pasó `doctor`; falta comprobación del panel al reintentar. |
+| 65 | Evaluar WhatsApp como entrada a autoservicio de citas | **DIFERIDO** (2026-12-14) | Idea del usuario: menú breve en WhatsApp, botón hacia un Flow nativo o una página propia, con avisos y recordatorios todavía por WhatsApp. Investigación, alternativas, impacto y criterios de piloto en `docs/IDEA_ENTRADA_WHATSAPP_AUTOSERVICIO_2026-12-14.md`. Motivo del diferimiento: falta elegir variante y medir costo/conversión; no cambia el alcance ni la puerta de despliegue de 010 y no reactiva #15. |
+| 66 | Verificar migración de buffer de servicio en BD de desarrollo (006 T003) | **HECHO** (2026-12-14) | PostgreSQL 16 local descartable: un servicio anterior a `b2c3d4e5f6a7` obtuvo `buffer_minutes=0` y lo conservó después de `alembic upgrade head` (`ca1300000001`). Instancia y datos eliminados; sin Neon ni producción. |
+| 67 | Mostrar respuesta clara ante teléfono de negocio duplicado | **EN CURSO** (2026-12-15) | Corrección local: el endpoint convierte `businesses_phone_number_key` en HTTP 409 con indicación de usar otro teléfono; la UI existente presenta ese detalle. Pendiente desplegar fase 010 y verificar en producción el teléfono compartido entre negocios del mismo dueño. No se desplegó ni se cambió producción. |
+| 57 | Identificar negocio/dirección y resultado de avisos de cita (T034) | **HECHO** (2026-11-19) | Registro duplicado de #57 corregido: T034 quedó completada; ver entrada de cambios. |
 
 **Recomendaciones diferidas para #15 (no son comportamiento actual):**
 
-1. **Un solo recordatorio aproximadamente 24 horas antes de la cita.** Retirar el segundo aviso de 2 horas para evitar mensajes duplicados y reducir el costo potencial por cita. Hoy el código aún contempla 24h y 2h; el cron de producción sigue apagado (#2).
+1. **Un solo recordatorio aproximadamente 24 horas antes de la cita.** Implementado localmente en T035, ligado a la versión de cita y rearmado si se reprograma. El cron de producción sigue apagado (#2); la prueba real de WhatsApp en producción aún es pendiente (#3).
 2. **Alta guiada de WhatsApp.** Explicar cómo registrar el número, configurar Meta, guardar Phone number ID y WABA ID y hacer una cita de prueba. Guardar IDs por sí solo no activa ni valida el canal.
 3. **Estado verificable del canal en la UI.** Distinguir «faltan datos», «IDs guardados» y «conexión probada». El último estado debe depender de una prueba real, no solo de que haya IDs.
 4. **Lista de preparación en el dashboard.** Guiar al dueño por servicios, horarios, configuración de WhatsApp y primera cita de prueba, e indicar cuándo se enviaría el único recordatorio.
@@ -122,7 +168,636 @@ Estados: `PENDIENTE` · `EN CURSO` · `HECHO` · `DIFERIDO` · `DESCARTADO`
 
 ## Registro de cambios
 
+### 2026-12-15 — Verificación local y corrección de fixtures para el paquete 010
+
+**Qué:** se actualizaron mocks desfasados respecto a contratos actuales de paginación, readiness, Telegram pausado, disponibilidad por negocio y zona horaria en tests frontend/backend/E2E. El mapper de citas ahora ofrece `Servicio no identificado` cuando los términos están verificados pero no hay nombre persistido ni servicio cargado; se agregó una prueba de regresión. Se alinearon tipos de los fixtures de autenticación y se retiraron imports frontend sin uso. No se modificó producción.
+
+**Dónde:** `frontend/src/services/api.ts`, `frontend/src/services/api.appointments.test.ts`, `frontend/src/pages/BusinessOnboarding.tsx`, `frontend/src/pages/TestUI.tsx`, `frontend/src/store/authStore.test.ts`, `frontend/e2e/login.spec.ts`; fixtures de `backend/api-backend/tests/test_booking_confirmation_flow.py`, `test_calendar_and_check_screens.py`, `test_cancel_and_modify_screens.py`, `test_get_customer_appointment.py`, `test_inline_callbacks.py`, `test_owner_channel_binding.py`, `test_owner_channel_unlink.py` y `test_past_slots_filter.py`; backlog #33.
+
+**Por qué:** la auditoría de salida encontró que algunas pruebas aún simulaban respuestas previas a la paginación, readiness y las nuevas validaciones por negocio; el chequeo TypeScript también mostró que el nombre del servicio podía quedar indefinido para un caso válido de datos históricos.
+
+**Verificación:** backend completo: 542 aprobadas y 117 omitidas porque requieren `TEST_DATABASE_URL` (una requiere `TEST_MIGRATION_DATABASE_URL`); frontend Vitest 77/77; Playwright 4/4; ESLint 0 errores y 33 avisos; `npx tsc --noEmit`, build Vite, `compileall`, `alembic heads` (una cabeza `ca1400000001`) y `git diff --check` aprobados. No se desplegó ni migró producción.
+
+### 2026-12-15 — Ensayo de migraciones 010 sobre copia Neon de producción
+
+**Qué:** se creó `test010-migrations-20261215` (`br-steep-paper-ayjjv46r`) como hija de la copia de recuperación y se aplicaron las 16 revisiones desde `d9f0a1b2c3d4` hasta `ca1400000001`. Luego se ejecutó downgrade a `d9f0a1b2c3d4` y upgrade otra vez a `ca1400000001`; ambos terminaron correctamente. Tras la migración, los conteos/fingerprint coincidieron con producción: 6 negocios, 6 clientes, 158 eventos procesados y 10 citas; cero citas futuras activas y cero ocupaciones históricas inferidas. La rama temporal vence 2026-12-16T14:30Z y su compute quedó suspendido. Producción no se modificó.
+
+**Dónde:** Neon `smartbooking`, rama temporal `br-steep-paper-ayjjv46r`, endpoint `ep-long-silence-ay16kqr5`; cadena Alembic local hasta `ca1400000001`; estado #33 de este WORKLOG.
+
+**Por qué:** validar el despliegue de esquema contra una copia con datos y PostgreSQL 18, además de probar una vía de reversión sin inferir intervalos para citas históricas.
+
+**Verificación:** `alembic upgrade head`, `alembic downgrade d9f0a1b2c3d4` y segundo `upgrade head` terminaron con código 0. Consultas SQL agregadas antes/después confirmaron versión, conteos y huella de citas idéntica. Compute suspendido. La rama de recuperación de producción permanece intacta; no se ejecutó migración ni deployment sobre producción.
+
+### 2026-12-15 — Copia de recuperación previa a prueba controlada
+
+**Qué:** se registra la autorización del usuario para validar fase 010 directamente en producción debido a que aún no hay clientes. Se creó la rama Neon `pre010-prod-restore-20261215` (`br-round-morning-aylicr4n`) desde producción, parent LSN `0/27C7200` y timestamp `2026-12-15T14:09:21Z`. Se creó un compute de 0.25 CU para cotejar la copia; leyó `alembic_version=d9f0a1b2c3d4`, 10 citas y cero activas futuras, coincidente con el inventario de producción. El compute quedó suspendido. Es una copia de recuperación, no una restauración ensayada ni staging para la app. Intentar proteger la rama fue rechazado porque el plan de Neon no ofrece protección de ramas. No se ejecutó despliegue, migración productiva ni envío de WhatsApp.
+
+**Dónde:** alcance #33 de este WORKLOG; Neon `smartbooking`, rama `production`; `specs/010-reliable-appointments/quickstart.md`.
+
+**Por qué:** avanzar hacia el lanzamiento sin staging formal, conservando una ruta de recuperación y acotando el riesgo para los negocios y datos de prueba existentes.
+
+**Verificación:** `neon_list_branches` confirmó la copia lista, su rama padre, LSN y timestamp; consultas SQL de solo lectura confirmaron versión y conteos. El endpoint de validación quedó suspendido. La creación inicial con `suspend_timeout_seconds` explícito falló sin crear rama; la protección fue rechazada por limitación del plan. La recuperación/restauración y el ensayo de migraciones siguen pendientes; no se cambió la rama production.
+
+### 2026-12-15 — Revisión de solo lectura de puertas de despliegue 010
+
+**Qué:** se contrastó el estado real de Neon/Railway con la puerta de despliegue de fase 010. Neon tiene únicamente la rama `production`; `alembic_version` es `d9f0a1b2c3d4`, mientras que el árbol local tiene una cabeza `ca1400000001`, 16 revisiones más adelante. Inventario agregado actual: 10 citas, ninguna activa futura, 9 confirmadas pasadas, 1 cancelada pasada, cero `time_blocks`; tres fechas de cita son anteriores a `created_at`, sin inferir causa. La migración 010 y sus recorridos no se han ensayado en una copia de producción/staging. El servicio backend de Railway tiene como último deployment consultado el commit `5526af6`, igual al `HEAD` local, pero el árbol de trabajo contiene cambios sin registrar en Git.
+
+**Dónde:** consultas de solo lectura a Neon `smartbooking`/rama `production`; lectura de deployments de Railway; `alembic heads/history`; estado Git; `specs/010-reliable-appointments/quickstart.md` y este WORKLOG.
+
+**Por qué:** determinar si ya están cubiertas las puertas previas a desplegar la fase 010 y evitar confundir la verificación local con staging o producción.
+
+**Verificación:** Neon devolvió una fila `alembic_version` con `d9f0a1b2c3d4`; la lista de ramas devolvió solo `production`; consultas SQL agregadas no devolvieron PII; `alembic heads` mostró una única cabeza `ca1400000001`. No se creó una rama, backup, restauración, migración ni deployment; tampoco se modificaron datos externos. La restauración y el ensayo completo siguen pendientes.
+
+### 2026-12-15 — T035: aviso único de 24 horas por versión de cita
+
+**Qué:** se sustituyeron los avisos de 24h/2h por uno alrededor de 24 horas y se vinculó el estado enviado a una versión de la cita. Reprogramar a otra fecha incrementa esa versión y deja el nuevo aviso pendiente; reutilizar la misma fecha no crea una versión nueva. La migración conserva como avisadas las citas que ya tenían una notificación 24h o 2h para no enviar duplicados al actualizar.
+
+**Dónde:** `backend/api-backend/app/{models.py,services/appointment_capacity.py,services/background_tasks.py,api/internal_jobs.py}`, migración `alembic/versions/ca1400000001_appointment_reminder_versions.py`, pruebas de recordatorio y `specs/010-reliable-appointments/`.
+
+**Por qué:** cumplir la preferencia de un solo recordatorio y evitar que un aviso enviado para el horario anterior suprima el aviso de una cita reprogramada.
+
+**Verificación:** las regresiones de reprogramación, ventana única y escritura de versión fallaron antes de sus correcciones y quedaron verdes después. Pasaron 16 pruebas de recordatorios/versionado y 8 de capacidad; `compileall`, `alembic heads` (un único head `ca1400000001`) y `git diff --check` pasaron. La migración pasó upgrade/backfill/downgrade en SQLite en memoria; no hubo PostgreSQL local disponible (`TEST_MIGRATION_DATABASE_URL` ausente). No se activó el cron ni se desplegó o modificó producción.
+
+### 2026-12-15 — Mensaje claro para teléfono de negocio duplicado (#67)
+
+**Qué:** `POST /api/businesses/` ahora reconoce el conflicto de la restricción de teléfono y responde HTTP 409: “Este teléfono ya está en uso por otro negocio. Usa otro teléfono de contacto.” Otros errores de integridad siguen propagándose como errores; el formulario ya muestra el detalle del servidor.
+
+**Dónde:** `backend/api-backend/app/api/businesses.py`, `backend/api-backend/tests/test_business_mvp_limit.py`, Backlog #67 de este WORKLOG.
+
+**Por qué:** el recorrido real de T033 mostró HTTP 500 con un mensaje genérico cuando la BD de producción rechazó un teléfono repetido.
+
+**Verificación:** primero se añadió y ejecutó una prueba que falló por el `IntegrityError` sin manejar; después de la corrección, `tests/test_business_mvp_limit.py` pasó (8/8) y `git diff --check` pasó. La prueba usa una restricción simulada; no se desplegó ni se probó de nuevo en producción. La verificación de reutilización del teléfono entre negocios queda pendiente de la puerta de despliegue de 010.
+
+### 2026-12-15 — T033 cerrada con pruebas locales y recorrido real
+
+**Qué:** se cerró T033 tras el recorrido en producción y se corrigió el estado de `tasks.md`, `plan.md` y `quickstart.md`. Se confirmó invitación pendiente, entrega, aceptación y rechazo de enlace reutilizado; el dueño creó su negocio, solo vio ese negocio, perdió acceso al suspenderlo y lo recuperó al reactivarlo. El panel mostró cero actividad y costo “No disponible” porque no había historial.
+**Dónde:** `specs/007-platform-admin-access-ui/{tasks.md,plan.md,quickstart.md}` y entrada #16 de este WORKLOG.
+**Por qué:** el recorrido solicitado ya está cubierto; reenvío, reanudación, auditoría y métricas sintéticas estaban verificados por pruebas locales previas (T010/T013/T019/T020/T040), así que no hace falta sembrar datos en producción.
+**Verificación:** resultado del recorrido informado por el usuario y evidencia local ya registrada; T040: 35 pruebas backend, 15 UI y 2 Playwright con fixtures sintéticos. No se añadieron ni ejecutaron pruebas nuevas; no se modificó producción. La incidencia de teléfono duplicado queda separada en #67.
+
+### 2026-12-15 — Métricas de T033 revisadas para periodo sin actividad
+
+**Qué:** se registraron los valores que mostró el panel de plataforma en el intervalo 2026-11-16–2026-12-15 UTC: 6 negocios, 0 citas, 0 clientes con citas, 0 mensajes y costo de WhatsApp “No disponible”; la cobertura entregados fue 0/0.
+**Dónde:** panel de plataforma `/admin` en producción; entrada #16 de este WORKLOG.
+**Por qué:** revisar el resumen global y la etiqueta de costo durante T033.
+**Verificación:** cifras copiadas del reporte del usuario. El usuario confirma que la plataforma no tiene historial. La etiqueta no presenta costo como real cuando no hay mensajes/tarifas; los conteos no se pueden contrastar sin datos de prueba. T033 continúa abierta hasta sembrar datos sintéticos en un entorno de prueba y revisar el resultado.
+
+### 2026-12-15 — Reactivación restaura acceso del dueño (T033)
+
+**Qué:** se registró que reactivar el negocio devolvió el acceso de su dueño.
+**Dónde:** `/admin` y sesión del dueño en producción; entrada #16 de este WORKLOG.
+**Por qué:** completar la comprobación de suspensión y permisos de administrador.
+**Verificación:** confirmación directa del usuario tras reactivar el negocio; el dueño volvió a acceder al panel. T033 queda pendiente de revisar métricas.
+
+### 2026-12-15 — Suspensión del negocio bloquea el acceso del dueño (T033)
+
+**Qué:** se registró que la suspensión impide al dueño operar y muestra el estado suspendido.
+**Dónde:** `/admin` y sesión del dueño en producción; entrada #16 de este WORKLOG.
+**Por qué:** verificar que los permisos administrativos afectan una sesión activa.
+**Verificación:** el usuario reportó “negocio suspendido, no hay datos disponibles” en la sesión del dueño después de suspender el negocio. Falta probar reactivación; T033 continúa abierta.
+
+### 2026-12-15 — Aislamiento del dueño confirmado en T033
+
+**Qué:** se registró que la cuenta dueña solo muestra el negocio que acaba de crear.
+**Dónde:** entrada #16 de este WORKLOG; recorrido de `specs/007-platform-admin-access-ui/quickstart.md`.
+**Por qué:** comprobar que el panel limita la vista del dueño a su negocio.
+**Verificación:** confirmación directa del usuario durante el recorrido real. Faltan suspensión/reactivación y métricas; T033 continúa abierta.
+
+### 2026-12-14 — Corrección de teléfono duplicado añadida al Backlog (#67)
+
+**Qué:** se creó el pendiente #67 para reemplazar el error genérico ante conflicto de teléfono y verificar el comportamiento tras la migración multi-negocio.
+**Dónde:** backlog de este WORKLOG; endpoint `POST /api/businesses/` y fase 010 T005.
+**Por qué:** el recorrido T033 mostró un 500 por la restricción única actual, mientras el diseño 010 permite repetir el teléfono público entre negocios.
+**Verificación:** causa confirmada en logs de Railway: `UniqueViolationError` en `businesses_phone_number_key`. No se cambió código ni producción.
+
+### 2026-12-14 — Conflicto de teléfono durante el onboarding (T033)
+
+**Qué:** se identificó que el alta de negocio invitado respondió 500 al intentar usar un teléfono ya asignado.
+**Dónde:** backend Railway `smartbooking-ai`, producción; endpoint `POST /api/businesses/`; WORKLOG #16.
+**Por qué:** continuar el recorrido manual de onboarding y registrar por qué no avanzó.
+**Verificación:** el estado del servicio reporta `SUCCESS`; el log HTTP muestra `POST /api/businesses/ 500` y el log de despliegue muestra `UniqueViolationError` en `businesses_phone_number_key`. No se cambió la base ni se volvió a enviar la solicitud. T033 queda abierta.
+
+### 2026-12-14 — Formulario de onboarding visible para dueño invitado (T033)
+
+**Qué:** se registró que la cuenta invitada, tras aceptar, llegó al formulario de alta del negocio.
+**Dónde:** entrada #16 de este WORKLOG; recorrido de `specs/007-platform-admin-access-ui/quickstart.md`.
+**Por qué:** verificar que la invitación conduce al onboarding requerido antes de habilitar el panel.
+**Verificación:** confirmación directa del usuario. Falta comprobar reanudación, aislamiento, permisos y métricas; T033 continúa abierta.
+
+### 2026-12-14 — Enlace de invitación de un solo uso confirmado (T033)
+
+**Qué:** se registró el rechazo del enlace de invitación después de su aceptación.
+**Dónde:** entrada #16 de este WORKLOG; recorrido de `specs/007-platform-admin-access-ui/quickstart.md`.
+**Por qué:** verificar que el enlace consumido no vuelva a permitir aceptar la invitación.
+**Verificación:** al reabrir el enlace utilizado, la aplicación indicó que no era válido, según confirmación directa del usuario. T033 continúa abierta por onboarding/aislamiento, permisos y métricas.
+
+### 2026-12-14 — Avance del recorrido de invitación (T033)
+
+**Qué:** se registró el resultado reportado por el usuario: invitación visible como pendiente, correo recibido y aceptación completada correctamente.
+**Dónde:** entrada #16 de este WORKLOG; recorrido de `specs/007-platform-admin-access-ui/quickstart.md`.
+**Por qué:** conservar evidencia del recorrido real previo a cerrar la verificación de acceso y administración.
+**Verificación:** confirmación directa del usuario. Quedan pendientes rechazo al reutilizar el enlace, onboarding y aislamiento, permisos/suspensión y métricas; T033 continúa abierta.
+
+### 2026-12-14 — Preparación del recorrido T033
+
+**Qué:** se retomó T033 y se confirmó el recorrido pendiente de invitación, aceptación, alta del dueño, permisos y métricas.
+**Dónde:** `specs/007-platform-admin-access-ui/quickstart.md` y entrada de backlog #16 en este archivo.
+**Por qué:** continuar los pendientes tras registrar la idea futura de entrada por WhatsApp.
+**Verificación:** se revisaron el checklist y el estado de despliegue previamente registrado. La prueba real requiere la sesión autenticada del usuario y una bandeja de correo de prueba; todavía no se ejecutó ni se modificó producción. T033 permanece abierta.
+
+### 2026-12-14 — Migración de buffer verificada en PostgreSQL local (006 T003, #66)
+
+**Qué:** se completó T003 de la fase 006 al comprobar el valor inicial de `buffer_minutes` para un servicio existente y la aplicación del historial Alembic completo.
+
+**Dónde:** `specs/006-service-buffer-engine/tasks.md`; verificación en PostgreSQL 16 temporal bajo `/tmp`, eliminado al terminar; estado en este WORKLOG.
+
+**Por qué:** cerrar la única casilla pendiente de la fase 006 con evidencia de datos previos a la migración, sin inferir el resultado desde una base vacía.
+
+**Verificación:** upgrade a `a1b2c3d4e5f6`, inserción de negocio/servicio sintéticos, upgrade a `b2c3d4e5f6a7` con `buffer_minutes=0` y constraint presente, `alembic upgrade head` a `ca1300000001` con el mismo servicio en 0. No se usó Neon, Railway ni producción.
+
+
+### 2026-12-14 — Idea de autoservicio desde WhatsApp guardada (#65)
+
+**Qué:** se documentó como propuesta diferida un menú breve de entrada por WhatsApp y un botón hacia un proceso de citas propio, comparando WhatsApp Flows con una página web y conservando avisos/recordatorios por WhatsApp.
+
+**Dónde:** `docs/IDEA_ENTRADA_WHATSAPP_AUTOSERVICIO_2026-12-14.md` y Backlog #65 de este WORKLOG.
+
+**Por qué:** conservar la investigación y la intención del usuario para una futura spec sin alterar la fase 010 ni activar recordatorios.
+
+**Verificación:** lectura cruzada con `specs/010-reliable-appointments/`, `specs/007-platform-admin-access-ui/quickstart.md`, WORKLOG #3/#15 y fuentes primarias enlazadas en la nota; no se ejecutó código, migración ni despliegue.
+
+
 <!-- Nuevas entradas arriba. Formato: fecha — título, luego qué/dónde/por qué/verificación -->
+
+### 2026-11-22 — Corrección de alcance del ajuste temporal de Claude Code (#64)
+
+**Qué:** el registro de VS Code mostró que `CLAUDE_CODE_TMPDIR` en `.claude/settings.local.json` era ignorado por ser un ajuste de proyecto. Se configuró la variable en `~/.claude/settings.json` para apuntar a `~/.claude/tmp`, carpeta propia con permisos `700`. Se quitó el valor inválido de `.claude/settings.local.json` y se revirtió la línea temporal añadida a `.gitignore`.
+
+**Dónde:** ajustes de usuario de Claude Code (`~/.claude/settings.json`), carpeta `~/.claude/tmp`, ajustes locales de este proyecto y este WORKLOG.
+
+**Por qué:** la extensión continuaba intentando usar `/tmp/claude-1000` porque ignoraba el ajuste del proyecto; el registro indicó explícitamente que la variable debía colocarse en los ajustes de usuario.
+
+**Verificación:** JSON de usuario y proyecto parseados; valor de usuario presente, valor de proyecto ausente; carpeta UID 1000, modo `700`; el ejecutable 2.1.328 que usó VS Code ejecutó `claude doctor` con código 0 y sin `CLAUDE_CODE_TMPDIR` en el shell. La extensión todavía no se ha probado con una conversación nueva después de esta corrección.
+
+### 2026-11-22 — Reparación de carpeta temporal de Claude Code
+
+**Qué:** el sistema rechazó `chown` sobre `/tmp/claude-1000` (`Operation not permitted`). Como alternativa local al proyecto, se configuró `CLAUDE_CODE_TMPDIR` en `.claude/settings.local.json` para apuntar a `.claude/claude-tmp/`, con permisos `700`; el directorio temporal original quedó sin modificar.
+
+**Dónde:** `.claude/settings.local.json` (ajuste local ignorado por Git), `.claude/claude-tmp/`, `.gitignore` y este WORKLOG.
+
+**Por qué:** Claude Code rechaza la carpeta temporal si no pertenece al usuario actual.
+
+**Verificación:** esta solución se invalidó al revisar el registro de la extensión: Claude Code ignora `CLAUDE_CODE_TMPDIR` en ajustes de proyecto. La corrección efectiva y su comprobación están en la entrada inmediatamente anterior.
+
+### 2026-11-19 — T041: cierre de recorrido US1–US8 y puerta de despliegue (#63)
+
+**Qué:** se corrigió un error 500 de creación/listado de citas: `AppointmentOut` intentaba validar las relaciones ORM `customer` y `service` como diccionarios antes de construir los resúmenes de respuesta. La serialización ahora valida primero las columnas escalares y añade los resúmenes JSON. Se inicializó el logger usado por la recuperación de eventos WhatsApp. Se corrigieron fixtures de integración para tener horarios explícitos válidos y para usar el contrato paginado vigente; un test de suspensión inyecta el factory local al servicio de refresh, evitando conexiones entre event loops de pruebas. Se cerró T041 y se registró la puerta previa a cualquier despliegue.
+
+**Dónde:** `backend/api-backend/app/{api/appointments.py,services/inbound_events.py}`; pruebas `test_tenant_access_guards.py`, `test_message_ledger.py`; `specs/010-reliable-appointments/{tasks.md,quickstart.md}` y este WORKLOG.
+
+**Por qué:** el fallo de serialización podía guardar la cita y devolver 500 al cliente, invitando a repetir la operación. Las fixtures sin horario ya no representaban un negocio con reservas habilitadas bajo T039, y expectativas anteriores no reflejaban la respuesta paginada de T038.
+
+**Verificación:** PostgreSQL 16 descartable, perfil consolidado de diez módulos: 149 pasaron y 1 se omitió porque la prueba de migración WhatsApp requiere `TEST_MIGRATION_DATABASE_URL`; su upgrade/downgrade/re-upgrade se había verificado y registrado en T008/T039. Incluye aislamiento, dos negocios y zonas, rechazo por solapamiento y traslado, cambio de margen, horario/cierres, suspensión, estados, dirección, históricos desconocidos y repetición idempotente de eventos. `compileall` y `git diff --check` pasan. Contenedor detenido/eliminado; `pg_isready` confirmó que 55432 no responde y no quedaron sockets temporales. No se probó intercambio real con Meta ni se tocaron Neon, Railway o datos de producción; T033 de 007 requiere su propio cierre y T035 sigue diferida.
+
+### 2026-11-19 — T040: recorrido de invitación, permisos y métricas (#62)
+
+**Qué:** se cruzaron los criterios pendientes de T033 en la spec 007 con pruebas API, UI y E2E disponibles. Se verificó aceptación de invitación, creación/login del dueño, permisos/suspensión, métricas globales y por negocio, rangos, paginación, cobertura de costo y presentación móvil/escritorio usando exclusivamente datos sintéticos.
+
+**Dónde:** pruebas `backend/api-backend/tests/{test_owner_invitations.py,test_platform_businesses.py,test_platform_metrics.py,test_platform_auth_flow.py}`; `frontend/src/pages/{AcceptInvitation.test.tsx,platform/AdminPages.test.tsx}`; `frontend/e2e/admin.spec.ts`; quickstart/tasks 007 y T040 en `specs/010-reliable-appointments/`.
+
+**Por qué:** la fase 007 todavía esperaba evidencia transversal de acceso y métricas; T040 exige coordinar ese recorrido y documentar qué falta sin declarar 007 terminada.
+
+**Verificación:** PostgreSQL 16 descartable `smartbooking_migration_test_t040`: 35 pruebas backend aprobadas; 15 pruebas frontend y 2 Playwright aprobadas. En esa fecha no se envió correo real mediante Resend ni se verificó una sesión de navegador con el enlace real; T033 se cerró después, el 2026-12-15, con el recorrido real registrado en la fase 007. El contenedor se eliminó, `pg_isready` confirmó que 55432 no responde y no quedaron sockets de prueba. Sin despliegue, Neon ni Railway.
+
+### 2026-11-19 — T039: preparación de negocio y protección de horario (#61)
+
+**Qué:** se añadió `GET /businesses/{id}/readiness`, que separa perfil, catálogo con preparación elegida, horario semanal, traslado requerido, número vinculado y WhatsApp comprobado. La verificación exige evento WhatsApp entrante para ese dueño/negocio/número, salida aceptada con ID de proveedor y evento posterior a la última modificación del vínculo. Dashboard lista cada estado y diferencia citas manuales de citas WhatsApp. La operación central de reserva, reprogramación y restauración ahora exige que toda duración+preparación quepa en un intervalo abierto tras aplicar cierres; cuando falla, la UI conserva el formulario y muestra el motivo del servidor.
+
+**Dónde:** `backend/api-backend/app/{api/businesses.py,schemas/__init__.py,services/appointment_capacity.py}`; pruebas `test_business_readiness.py`, `test_appointment_booking_gate.py`; `frontend/src/{types/index.ts,services/api.ts,pages/{Dashboard.tsx,Dashboard.temporalContract.test.tsx,Appointments.tsx,Calendar.tsx}}`; `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** la configuración de credenciales por sí sola no demuestra que WhatsApp funcione, y una reserva manual no debe saltarse reglas que sí aplica la disponibilidad guiada. La prueba tiene que corresponder a cada negocio y al vínculo vigente del dueño.
+
+**Verificación:** 14 pruebas backend focales sobre horario, cierres, capacidad y preparación; 10 pruebas frontend Dashboard/Configuración pasan; build Vite, `compileall` y `git diff --check` aprobados. Los casos de API no se ejecutaron contra PostgreSQL de integración en este bloque. Sin migración, Neon, Railway ni despliegue.
+
+### 2026-11-19 — T038: paginación y consultas resumidas (#60)
+
+**Qué:** los endpoints de negocios, clientes y citas aceptan página, límites acotados y filtros en servidor; las citas devuelven cliente/servicio resumidos en la misma consulta/página. El panel pagina las listas y usa búsquedas remotas para clientes, citas y negocios; el dashboard muestra el total real y enlaza a la lista completa cuando supera sus 50 resultados iniciales. El selector excluye suspendidos y recupera correctamente sesiones persistidas sin el contador nuevo. La agenda WhatsApp ahora permite avanzar/retroceder por páginas de 20 citas. Las métricas diarias se calculan mediante agregados SQL y no se truncan al llegar a 500 citas.
+
+**Dónde:** `backend/api-backend/app/api/{businesses.py,customers.py,appointments.py}`, `app/services/{owner_read_models.py,owner_command_router.py}` y pruebas de listados/menú; `frontend/src/{services/api.ts,store/businessStore.ts,components/Sidebar.tsx,pages/{Appointments.tsx,Calendar.tsx,Customers.tsx,Dashboard.tsx,Dashboard.temporalContract.test.tsx}}`; `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** descargar colecciones completas eleva memoria/latencia y al crecer los datos el límite silencioso del menú podía ocultar citas; el cálculo previo de métricas también omitía registros después de 500.
+
+**Verificación:** pruebas focales frontend (5) y backend de router/listado de negocios (24), build Vite, `compileall` y `git diff --check` aprobados. Los endpoints paginados de citas/clientes no tuvieron prueba DB de integración en este bloque. Ningún servicio externo fue modificado ni migrado.
+
+### 2026-11-19 — T036: límites compartidos y protección separada (#59)
+
+**Qué:** se eliminó el contador por IP en memoria que incluía rutas de webhook y la cuota diaria en archivo local UTC. `rate_limit_counters` soporta incrementos atómicos PostgreSQL con hash HMAC de la clave, compartidos entre instancias y con reinicio de ventana; se retiran filas sin actividad por 90 días mediante tarea del scheduler. API aplica 60 solicitudes/minuto por identidad autenticada o IP anónima, excluye OPTIONS y webhooks, y retorna 429 con `Retry-After`. Los webhooks quedan sujetos a autenticidad del proveedor, deduplicación/idempotencia y cuotas del remitente, evitando limitar la IP común del proveedor. La cuota de conversación mantiene los valores 40 total/12 IA, diferenciando dueño, negocio, canal y remitente, y reinicia al día local del negocio. IA desactivada no consume cuota IA; el handler conserva la regla ya establecida de completar flujos no-idle aun cuando superen el cupo. Los límites de reenvío de verificación e intentos de invitación también usan el contador compartido.
+
+**Dónde:** `backend/api-backend/app/{models.py,config.py,services/shared_usage_limits.py,services/rate_limit_async.py,services/telegram_inbound.py}`, `main.py`, migración `ca1300000001_shared_rate_limit_counters.py`; pruebas de cuotas, middleware, webhooks, AI y menú. `backend/api-backend/.env.example`; `specs/010-reliable-appointments/plan.md` y `tasks.md`.
+
+**Por qué:** los archivos y contadores en memoria divergen entre workers/reinicios; UTC cambia el día percibido en otras sedes; un único límite IP puede mezclar usuarios de webhooks del mismo proveedor y convertir un 429 en pérdida/reintento de evento.
+
+**Verificación:** 56 pruebas focales pasan; `compileall` pasa y `alembic heads` muestra `ca1300000001` como única cabeza. PostgreSQL 16 local descartable: historial upgrade→downgrade→upgrade completo; 24 incrementos concurrentes API y 24 de conversación produjeron conteos únicos 1–24 en ambos casos. Se eliminó el contenedor temporal. Sin Neon, Railway, migración externa ni deploy.
+
+### 2026-11-19 — T043: cambio de dirección con revisión de citas (#58)
+
+**Qué:** al cambiar dirección con citas futuras activas, el API devuelve una revisión requerida con cita, fecha, servicio snapshot y procedencia de ubicación. El dueño elige individualmente conservar el lugar ya comunicado o aplicar la nueva dirección; para `legacy_unknown` puede mantener explícitamente la ubicación como no comprobada o adoptar la nueva. El endpoint valida que las decisiones cubran exactamente las citas todavía activas. Bloquea la fila del dueño usada por reserva, refresca negocio y bloquea filas de cita para evitar aplicar una vista obsoleta; el perfil y snapshots elegidos se guardan en el mismo commit. El panel no vuelve a enviar hasta que todas tengan decisión y advierte contacto manual si cambió el lugar. No se envían mensajes automáticamente: el canal/tipo de aviso sigue sujeto a T039.
+
+**Dónde:** `backend/api-backend/app/{api/businesses.py,schemas/__init__.py}` y `tests/test_business_whatsapp_fields.py`; `frontend/src/{pages/BusinessSettings.tsx,pages/BusinessSettings.test.tsx,store/businessStore.ts,services/api.ts}`; `specs/010-reliable-appointments/{plan.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** una edición de perfil no debe reescribir silenciosamente el lugar acordado, y las citas heredadas no deben recibir una dirección inventada. Si se cambia el lugar de una cita, el cliente necesita contacto; no se afirma ni intenta un envío sin la puerta T039.
+
+**Verificación:** las 8 pruebas `test_business_whatsapp_fields.py` y 9 pruebas `BusinessSettings.test.tsx` pasan; build Vite, `compileall` y `git diff --check` aprobados. Sin migración ni cambios en Neon, Railway o producción.
+
+### 2026-11-19 — T034: ubicación de cita y resultado honesto de avisos (#57)
+
+**Qué:** las pantallas previas y finales de reserva muestran negocio y dirección; la confirmación final usa `location_address_snapshot` persistido y recupera ese valor para reintentos idempotentes heredados que solo guardaron el ID. Consultas de citas ahora incluyen nombre de negocio y dirección snapshot. Los flujos guiados de cancelar/reagendar muestran ese lugar también en la cita original y en su resultado; dirección ausente se identifica sin inventarla. La salida escapa nombre/dirección para no romper el formato HTML. Cuando el dueño cambia, cancela o restaura desde panel o Telegram, recibe instrucción explícita de contacto manual: hoy no existe estado persistido de canal probado ni ruta de salida para esos avisos, por lo que no se afirma que el cliente fue notificado ni se intenta enviar.
+
+**Dónde:** `backend/api-backend/app/{handlers/booking_handler.py,handlers/cancel_handler.py,handlers/modify_handler.py,services/db_service.py,services/guided_menu_router.py,services/owner_command_router.py,utils/appointment_messages.py}`; pruebas booking/cancelación/callbacks/acciones de dueño y `test_appointment_messages.py`; `frontend/src/pages/{Appointments.tsx,Calendar.tsx}`; `specs/010-reliable-appointments/{spec.md,plan.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** con varios negocios, mostrar solo una hora/servicio no identifica el lugar; leer la dirección actual podría cambiar lo comunicado originalmente. El usuario aprobó intentar avisos y mostrar el resultado, pero la investigación del repositorio no encontró prueba de WhatsApp persistida ni plantilla de cambio aprobada/configurada. Meta limita mensajes no-template a una ventana de servicio abierta por el usuario y contempla plantillas para alcanzar usuarios fuera de ella ([regla de ventana](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages/), [mensajes Utility](https://developers.facebook.com/documentation/business-messaging/whatsapp/direct-send/send-utility-and-authentication-messages/)). El código solo referencia una plantilla de recordatorio, que no se reutiliza para comunicar cambios.
+
+**Verificación:** 19 pruebas focales únicas de ubicación, confirmación, cancelación/reagenda, acciones del dueño y callbacks pasan; build Vite, `compileall` y diff-check pasan. Se inspeccionaron los mensajes de salida desde `booking_handler`, `guided_menu_router`, `cancel_handler`, `modify_handler`, y los avisos del panel/menú. Sin cambios de proveedor, Neon, Railway ni producción. El envío automático condicionado a evidencia del canal y plantilla aprobada queda pendiente de T039.
+
+### 2026-11-19 — T032: estados de cita cerrados, corrección y auditoría (#56)
+
+**Qué:** se centralizaron las transiciones en `appointment_capacity.update_appointment`. Solo se admiten pendiente, confirmada, cancelada y completada; una restricción PostgreSQL cierra los valores. La migración convierte etiquetas históricas conocidas y aborta ante nulos/desconocidos para evitar inferir su significado. Completar exige que haya terminado el intervalo entero, incluida preparación. Corregir cancelación/finalización a un estado activo vuelve a validar capacidad dentro de la transacción; un conflicto revierte estado y ocupación. Cada cambio efectivo inserta `AppointmentStatusEvent` con estados anterior/nuevo, negocio, dueño, origen y fecha. La finalización desde Telegram usa ahora la operación común. La lista y el calendario permiten restaurar citas futuras canceladas/completadas como pendientes con confirmación. Estados desconocidos ya no se presentan como pendientes.
+
+**Dónde:** `backend/api-backend/app/services/appointment_capacity.py`, `app/services/db_service.py`, `app/services/owner_mutations.py`, `app/api/schedules.py`, `app/models.py`, migración `ca1200000001_appointment_status_events.py`, pruebas `test_appointment_status_policy.py` y `test_tenant_access_guards.py`; `frontend/src/{pages/Appointments.tsx,pages/Calendar.tsx,services/api.ts,types/index.ts}`; `specs/010-reliable-appointments/{plan.md,data-model.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** el PATCH aceptaba cambios de estado sin matriz, el menú de Telegram escribía “completada” directamente sin impedir futuras y no existía corrección auditable ni una etiqueta segura para estados desconocidos.
+
+**Verificación:** pruebas de política, acciones del dueño y ventana de reserva: 81 pasan; integración PostgreSQL 16 desechable verifica rechazo de estado desconocido y finalización prematura, cancelación, restauración, doble reserva y dos eventos auditables (1/1). Migración `ca1200000001` completa downgrade→upgrade; build Vite aprobado. La suite tenant completa no es verde: su primer caso falla al usar `db_service` global contra hostname no resuelto, limitación preexistente registrada en #40; la prueba T032 usa la factory de test y sí pasa. Sin modificaciones a Neon, Railway ni producción.
+
+### 2026-11-19 — T031: identidad y unión guiada de fichas de cliente (#55)
+
+**Qué:** el backend normaliza teléfonos quitando separadores pero no infiere prefijo de país, preserva IDs `tg:` y compara solo dentro del negocio. Al crear, cambiar o reactivar un teléfono, un bloqueo de fila del negocio serializa la comprobación y evita nuevas coincidencias paralelas. La API responde 409 con las fichas coincidentes para revisión. El panel muestra grupos duplicados, obliga a seleccionar la ficha principal y confirmar; el nombre principal se edita explícitamente, todas las citas y entradas de lista de espera se trasladan dentro de una transacción, las fichas secundarias se archivan y se guarda el evento con dueño, snapshots y referencias movidas. En WhatsApp/Telegram, registros ambiguos no se hidratan ni se eligen por orden; el cliente recibe una indicación para contactar el negocio.
+
+**Dónde:** `backend/api-backend/app/{api/customers.py,models.py,schemas/__init__.py,services/db_service.py,services/conversation_manager.py,services/telegram_inbound.py,core/orchestrator.py,utils/channel_phone.py}`, migración `ca1100000001_customer_merge_events.py`, pruebas de identidad/reserva/tenant; `frontend/src/{pages/Customers.tsx,pages/Customers.test.tsx,services/api.ts,utils/channelPhone.ts}`; `specs/010-reliable-appointments/{spec.md,plan.md,data-model.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** los flujos anteriores comparaban cadenas de teléfono con formato exacto y podían escoger silenciosamente el primer registro, crear un duplicado o perder referencias al intentar unificar.
+
+**Verificación:** 15 pruebas backend unitarias focales; integración PostgreSQL 16 descartable comprueba rechazo de teléfono duplicado, reubicación de cita/lista de espera, archivo de fuente y registro de auditoría (1/1). `ca1100000001` completó downgrade→upgrade; frontend Customers 1/1, build Vite, `compileall`, `alembic heads` y `git diff --check` pasan. La prueba integrada se ejecutó solo contra base local aislada; no se modificó Neon, Railway ni producción. Se confirmó que `809…` y `+1 809…` son claves distintas cuando el prefijo no se indica, para no inferir país.
+
+### 2026-11-19 — T030: distinguir horario no configurado y cierre (#54)
+
+**Qué:** se eliminó el horario implícito 09:00–18:00 al consultar disponibilidad. La ausencia de regla para el día seleccionado devuelve `schedule_not_configured`; un día con regla cerrada o excepción de cierre devuelve `business_closed`. Una excepción explícita de apertura puede seguir generando disponibilidad incluso si no existe regla semanal para ese día. En la pantalla Horarios, los días ausentes se muestran como “Sin configurar”, empiezan cerrados y exigen introducir apertura/cierre antes de guardarlos como abiertos. Al completar el perfil inicial o crear un negocio se navega a Horarios con una indicación para configurar días de atención. El bot guía al cliente a contactar directamente si ese día no tiene horario.
+
+**Dónde:** `backend/api-backend/app/services/db_service.py`, `app/handlers/booking_handler.py`, `tests/test_booking_screens.py`; `frontend/src/pages/Schedule.tsx`, `Schedule.test.tsx`, `BusinessOnboarding.tsx`; `specs/010-reliable-appointments/{spec.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** backend y panel asumían un horario que el dueño nunca había configurado y el alta no lo llevaba al paso donde definir su disponibilidad.
+
+**Verificación:** frontend Schedule 3/3; build Vite pasa; `python -m compileall -q app tests` y `git diff --check` pasan. Backend focal de reserva/calendario: 23/23 pasa. Sin cambios en base de datos, Neon, Railway ni producción. Riesgo anotado para T039: creación manual desde panel/API aún requiere demostrar que respeta horario/cierres, aunque el endpoint de disponibilidad no ofrece cupos sin horario.
+
+### 2026-11-19 — T029: servicio previo a horas y recuperación de cupos (#53)
+
+**Qué:** el handler ya no elige el primer servicio si una solicitud heredada llega con fecha pero sin servicio; conserva la fecha y muestra primero las opciones del catálogo. Si una fecha o franja se agota, ofrece días disponibles y, si los próximos 14 días no tienen alternativas, abre el calendario mensual desde el mes pertinente. Al confirmar, consulta disponibilidad de nuevo; si quedan otras horas, las ofrece sin mantener la selección anterior; si no, devuelve a fechas. Si la creación transaccional detecta el conflicto entre consultas, vuelve a cargar opciones; no presenta una grilla vacía ni confirma la cita. Los errores de configuración se comunican como tales, sin llamarlos falta de disponibilidad.
+
+**Dónde:** `backend/api-backend/app/handlers/booking_handler.py`, `app/handlers/booking_calendar_handler.py`, `app/services/guided_menu_router.py`, `tests/test_booking_screens.py`, `tests/test_booking_confirmation_flow.py`, `specs/010-reliable-appointments/{spec.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** el MVP guiado debe elegir servicio antes de medir duración/preparación y mostrar huecos; tras perder una franja, el paso debe seguir siendo navegable aunque NLU/texto libre esté desactivado. La validación previa ayuda al usuario y la mutación transaccional conserva la protección ante concurrencia.
+
+**Verificación:** 27 pruebas focales de pantallas, calendario, disponibilidad agotada, revalidación y conflicto pasan. `compileall` y `git diff --check` pasan. La suite completa de `test_booking_confirmation_flow.py` conserva casos históricos que consultan servicios externos/BD sin mocks y excedió el timeout; los casos T029 se ejecutaron con dobles explícitos. Sin migración ni despliegue.
+
+### 2026-11-19 — T028: flujo guiado sin interpretación de texto libre (#52)
+
+**Qué:** se eliminaron del flujo de cliente en WhatsApp y Telegram las llamadas de fallback al orquestador/NLU. Solicitudes escritas como “quiero cita mañana a las 10”, consultas de servicios/horarios escritas en texto y entradas no reconocidas regresan al menú guiado; dentro de un flujo abierto, el mensaje indica que se elija una opción ya mostrada y conserva el estado. El menú y la bienvenida ya no prometen lenguaje natural aunque `AI_ENABLED=true`. Las cuotas siguen limitando la apertura de flujos nuevos, pero no cortan una conversación cuyo estado ya está activo.
+
+**Dónde:** `backend/api-backend/app/services/guided_menu_router.py`, `app/services/telegram_inbound.py`, `app/utils/{telegram_ui.py,conversation_routing.py}`, `main.py`, pruebas de router, switch de IA y webhook, `specs/010-reliable-appointments/{spec.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** D11 y US5 acordaron que esta etapa opera con menús guiados; inferir fecha/hora de texto libre podía reservar una hora que el cliente no eligió mediante el flujo verificable, y las cuotas no deben dejar una reserva a medias.
+
+**Verificación:** 71 pruebas focales aprobadas para router, welcome/menu, cuotas y webhook; `compileall` y `git diff --check` pasan. No se modificó ni desplegó infraestructura. Una suite adicional de callbacks llegó a una prueba que depende de servicio externo/local y excedió 20 segundos; se verificaron por separado las 71 pruebas focales pertinentes.
+
+### 2026-11-19 — T027: suspensión, recuperación y medición de eventos (#51)
+
+**Qué:** se excluyen las citas de negocios suspendidos de la consulta de recordatorios, evitando mensajes programados después de suspender una sede. Se añadió `GET /internal/jobs/channel-events/summary`, protegido por el mismo token interno, que devuelve agregados `processing`, `stale_processing`, `retryable`, `delivery_unknown`, `completed` y `total`; no consulta datos del remitente ni contenido del evento. Los eventos que fallan dejan log estructurado de estado recuperable y no se convierten en éxito. La conversación de WhatsApp conserva la respuesta explícita cuando no hay sedes activas, invalida selección suspendida y ofrece seleccionar una activa. La entrega desconocida continúa sin reenvío automático.
+
+**Dónde:** `backend/api-backend/app/services/background_tasks.py`, `app/services/inbound_events.py`, `app/api/internal_jobs.py`, `tests/test_reminders.py`, `tests/test_inbound_event_metrics.py`, `tests/test_webhook_endpoints_ci.py`, `specs/010-reliable-appointments/{spec.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** cumplir US4 con suspensión efectiva también en trabajos de salida, reintentos que no afirmen éxito prematuro y visibilidad operativa de acumulaciones recuperables o entregas que requieren conciliación. Se usan estados persistidos ya introducidos en T026; no se creó otra cola ni se reenvían mensajes ambiguos.
+
+**Verificación:** 58 pruebas focales aprobadas; 20 pruebas con dependencia de PostgreSQL se omitieron porque `TEST_DATABASE_URL` no está configurada y Docker no permitió conexión a su socket. `compileall` y `git diff --check` pasan. No hubo cambios de esquema, migración externa ni despliegue.
+
+### 2026-11-19 — T026: eventos recuperables y envío trazable (#50)
+
+**Qué:** la nueva tabla `inbound_channel_events` reclama cada mensaje de Meta por ID global antes de elegir negocio. Guarda dueño, número del canal, hash del remitente, negocio seleccionado, contexto inicial, estado, lease, resultado de mutación y respuesta preparada. Un duplicado en curso recibe 503 y puede reintentarse; un fallo previo a la mutación vuelve a procesarse. Crear, reprogramar y cancelar cita guardan el resultado del evento en la misma transacción de la cita, de modo que una respuesta perdida después del commit no repite la operación. El envío tiene intención persistida y estados `prepared/sending/sent/unknown`; una falla cuando Meta pudo aceptar el mensaje deja `delivery_unknown` y no provoca reenvío ciego. El webhook devuelve 503 para fallos recuperables y conserva la respuesta ya confirmada al recibir duplicados. Se limitó a una respuesta saliente por evento de selección; la confirmación completa de negocio/dirección permanece en T034.
+
+**Dónde:** `backend/api-backend/app/models.py`, `app/services/inbound_events.py`, `app/services/db_service.py`, `main.py`, migración `alembic/versions/ca1000000001_recoverable_channel_events.py`, `tests/test_message_ledger.py`, `tests/test_webhook_endpoints_ci.py`, `specs/010-reliable-appointments/{tasks.md,data-model.md}` y este WORKLOG.
+
+**Por qué:** la guarda anterior marcaba consumido un evento antes de acabar la reserva y no cubría la selección de negocio. La transacción SQL no puede confirmar a la vez el envío externo a Meta; por ello la aceptación sin respuesta local debe conservarse como incierta y exigir conciliación, no producir un segundo envío afirmado como seguro.
+
+**Verificación:** 61 pruebas focales de ledger, webhook e idempotencia pasan, incluidas duplicación previa a selección, reintento tras fallo, recuperación de resultado de reserva/cambio/cancelación y entrega de Meta incierta. Alembic `ca1000000001` pasó upgrade/downgrade/upgrade en PostgreSQL 16 local descartable; `alembic heads` muestra `ca1000000001`. `compileall` y `git diff --check` pasan. Quedan para T027 los avisos y métricas de eventos atascados/desconocidos y el filtro de recordatorios suspendidos; no se desplegó ni se migró Neon/producción.
+
+### 2026-11-19 — T025: caracterizar duplicados y pérdida de respuesta del proveedor (#49)
+
+**Qué:** se añadieron pruebas focales para (1) comprobar que el duplicado de un mensaje que solicita elegir negocio actualmente dispara dos menús porque el evento se filtra antes de la guarda idempotente, (2) comprobar que una falla transitoria previa a la mutación consume el evento y el reintento no vuelve a ejecutar el flujo, y (3) reproducir el caso en que Meta acepta un envío pero la respuesta local se pierde: no existe ID para registrar el envío, por lo que el resultado local queda desconocido. Los dos primeros contratos deseados permanecen como `xfail(strict=True)` y son responsabilidad de T026.
+
+**Dónde:** `backend/api-backend/tests/test_webhook_endpoints_ci.py`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** los reintentos actuales pueden omitir una acción de negocio fallida, repetir una respuesta previa a seleccionar tenant o dejar indeterminado si el proveedor entregó el mensaje. T026 debe conservar estados recuperables sin duplicar efectos.
+
+**Verificación:** pruebas webhook focales: 2 aprobadas (selección inválida en conversación activa y aceptación Meta/respuesta perdida) + 2 `xfail(strict=True)` reproducen brechas de idempotencia; la prueba del recordatorio de negocio suspendido sigue `xfail(strict=True)` para T027. No se cambiaron comportamiento runtime, Neon, Railway ni producción.
+
+### 2026-11-19 — T024: caracterizar suspensión de negocio (#48)
+
+**Qué:** se cubrió que una selección antigua de WhatsApp para un negocio suspendido se invalida y obliga a seleccionar un negocio activo antes de leer datos tenant; las pruebas existentes de API verifican que mutaciones y operaciones del negocio suspendido se deniegan. Se añadió una prueba estricta para recordatorios: expone que la consulta de salida todavía puede incluir negocios suspendidos. Esa corrección queda para T027.
+
+**Dónde:** `backend/api-backend/tests/test_webhook_endpoints_ci.py`, `tests/test_tenant_access_guards.py`, `tests/test_reminders.py` y `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** suspender un negocio debe cerrar el acceso tanto al iniciar como al continuar una conversación y no debe producir nuevos avisos de salida.
+
+**Verificación:** prueba webhook para selección obsoleta pasa; pruebas de suspensión REST están cubiertas por el test de integración de PostgreSQL de T024, no repetido en esta ejecución porque `TEST_DATABASE_URL` no está configurada. La regresión de consulta de recordatorios queda reproducida como `xfail(strict=True)`. Sin servicios externos.
+
+### 2026-11-19 — T023: incremento por negocio y margen elegido para cada servicio (#47)
+
+**Qué:** cada negocio parte con incremento de inicio de 15 minutos editable; este valor solo determina horas ofrecidas y no modifica cron de recordatorios. El formulario de servicios exige elegir duración de preparación, permitiendo 0 explícito. Una nueva marca `buffer_configured` deja los servicios heredados pendientes, sin inferir que el valor histórico 0 fuera elegido. Panel y WhatsApp excluyen pendientes; API de disponibilidad y reserva también rechaza un servicio sin configuración. Al confirmar un margen existente, incluido 0, queda habilitado para nuevas reservas. La duración/preparación de cada cita existente se conserva en su snapshot. Se alineó la spec 006: con 30 minutos de servicio y 10 de preparación, el intervalo se libera a 09:40; el incremento 15 ofrece la siguiente hora 09:45, y el incremento 10 puede ofrecer 09:40.
+
+**Dónde:** `backend/api-backend/app/models.py`, schemas/API services/business/availability, `app/services/db_service.py`, `app/services/appointment_capacity.py`, migración `ca0900000001_booking_increment_and_buffer_choice.py`, `tests/test_service_buffer.py`, `test_schedule_logic.py`, `test_tenant_access_guards.py`; UI `frontend/src/pages/BusinessSettings.tsx`, `Services.tsx`, `Appointments.tsx`, `Calendar.tsx`, servicios y tipos; `specs/006-service-buffer-engine/{spec.md,tasks.md}`, `specs/010-reliable-appointments/{tasks.md,data-model.md}` y WORKLOG.
+
+**Por qué:** la grilla de 15 minutos y el buffer resolvían reglas distintas: el intervalo puede quedar libre a 09:40 y la grilla aún ofrecer 09:45. Servicios actuales con 0 no demuestran que el dueño hubiera elegido ese margen; ofrecerlos sin revisión permitiría reservas con preparación mal calculada.
+
+**Verificación:** pruebas backend del motor y elección del buffer 18/18; cuatro integraciones de incremento, servicio pendiente/configurado y disponibilidad pasan en PostgreSQL 16 descartable; UI BusinessSettings/Schedule 9 pruebas, `compileall`, build frontend y `git diff --check` pasan. Sin cambios en Railway, Neon, producción ni cron.
+
+### 2026-11-19 — T022: cierres con decisión por cita (#46)
+
+**Qué:** al crear un cierre por fecha o franja, el backend calcula citas activas futuras que se cruzan con el intervalo, incluyendo citas iniciadas antes del cierre; una cita heredada con duración sin confirmar ocupa como afectación el día local completo sin consultar duración mutable del catálogo. Si hay impactos, devuelve HTTP 409 con la vista previa y no persiste el cierre. El dueño debe decidir por cada cita: conservarla junto al cierre, cancelarla o reprogramarla. Cancelar/reprogramar requiere confirmar contacto manual con el cliente. La reprogramación valida que el nuevo inicio siga disponible y registra la ocupación nueva antes de crear el cierre. Se persisten las decisiones junto a la excepción. La UI muestra cada cita y su incertidumbre, pide acción y contacto manual, y exige nueva fecha/hora para reprogramar. Cambios/cancelaciones se presentan como manuales porque no existe todavía evidencia de WhatsApp probado por negocio.
+
+**Dónde:** `backend/api-backend/app/services/schedule_overlap.py`, `app/api/schedules.py`, `app/models.py`, `app/schemas/__init__.py`, migración `ca0800000001_schedule_exception_resolutions.py`, `tests/test_tenant_access_guards.py`, `frontend/src/pages/Schedule.tsx`, `Schedule.test.tsx`, `services/api.ts`, `types/index.ts`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** un cierre total o parcial no puede borrar ni dejar sin revisar citas existentes; una validación por hora de inicio omitía reservas que empezaban antes de la franja y terminaban dentro.
+
+**Verificación:** PostgreSQL 16 descartable: 3 integraciones pasan (solapamiento parcial, elección de conservar, cancelación con contacto y reprogramación con hora/capacidad comprobadas); UI Schedule 2/2 pasa. Verificación de snapshots T021 6/6 previa. No se desplegó ni migró Neon/producción. `git diff --check` y build completo se repiten al cerrar el bloque.
+
+### 2026-11-19 — T019 y T021: términos inmutables y revisión operativa de legado (#44, #45)
+
+**Qué:** T019 caracteriza el comportamiento previo: archivar clientes/servicios conserva citas futuras e históricas; editar nombre, duración, preparación y precio altera el catálogo relacionado, pero no deja una copia de lo que se acordó. El intervalo de ocupación que ya existe permanece con sus límites anteriores. T021 añade snapshots por cita de nombre, duración, preparación, precio y dirección, con procedencia; nuevas reservas —panel y flujo WhatsApp comparten la operación— registran los términos y dirección vigentes. Las citas previas no copian valores del catálogo: quedan con `legacy_unknown` y sin valores de acuerdo inventados. Una cita futura activa con intervalo no confirmado bloquea ofertas del día local afectado en cualquier negocio del dueño, con margen de traslado. El dueño confirma duración y preparación desde la lista de citas; la operación actualiza ocupación y despeja el bloqueo solo si no hay conflictos, conservando términos y dirección históricos como no comprobados. Las métricas monetarias usan el precio snapshot y excluyen históricos sin precio comprobado.
+
+**Dónde:** `backend/api-backend/app/models.py`, `app/services/appointment_capacity.py`, `app/services/db_service.py`, `app/api/appointments.py`, `app/api/dashboard.py`, `app/services/owner_read_models.py`, schema/API/UI `frontend/src/services/api.ts`, `frontend/src/types/index.ts`, `frontend/src/pages/Appointments.tsx`, `frontend/src/pages/Dashboard.tsx`; migración `ca0700000001_appointment_terms_snapshots.py`; pruebas en `tests/test_tenant_access_guards.py`; `specs/010-reliable-appointments/{data-model.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** T002 no encontró evidencia individual que pruebe los términos o la dirección originalmente comunicados. Mostrar el catálogo actual como acuerdo histórico, o aceptar otra reserva en un día con una cita futura de duración desconocida, podía producir información engañosa y doble reserva.
+
+**Verificación:** PostgreSQL 16 descartable: 6 pruebas focales aprobaron, incluidas archivo de citas, edición del catálogo, persistencia de snapshot en reserva nueva, bloqueo por día local, revisión del intervalo y liberación de horas fuera de conflicto. En el conjunto `test_tenant_access_guards.py`: 25 pasaron y 6 fallaron por fallas ambientales ya conocidas (rutas de prueba que abren `AsyncSessionLocal` global hacia host `postgres`, y límites de login compartidos entre tests); no se reportaron errores en los casos de T019/T021. `compileall`, Vite build y `git diff --check` pasan. No se cambió Neon, Railway ni producción; ninguna migración externa se ejecutó.
+
+### 2026-11-19 — T018: horarios semanales entre sedes (#43)
+
+**Qué:** al guardar un horario, el backend compara las ventanas semanales efectivas de los demás negocios activos del dueño, convirtiendo cada hora con la zona IANA de su sede; considera el horario predeterminado heredado 09:00–18:00 entre semana cuando no hay regla guardada. También identifica citas futuras de esa sede que quedarían fuera del horario nuevo. La primera solicitud no guarda y devuelve horarios/citas afectados. El panel deja corregir o enviar una confirmación expresa; confirmar conserva las citas tal como estaban y solo actualiza la regla. La serialización por dueño ordena estas ediciones con las reservas.
+
+**Dónde:** `backend/api-backend/app/services/schedule_overlap.py`, `app/api/schedules.py`, `app/schemas/__init__.py`, comentario de modelo `ScheduleRule`, `backend/api-backend/tests/test_tenant_access_guards.py`, `frontend/src/pages/Schedule.tsx`, `frontend/src/pages/Schedule.test.tsx`, `frontend/src/services/api.ts`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** un mismo dueño puede trabajar en sedes distintas y el horario de una sede puede coincidir en instantes reales con el de otra. Cambiar un horario también puede dejar citas futuras fuera de la ventana visible; ni los choques entre horarios ni las citas existentes deben ocultarse ni alterarse automáticamente.
+
+**Verificación:** PostgreSQL 16 descartable: una integración con Nueva York y Santo Domingo encuentra el solapamiento, devuelve la cita de las 08:00 local afectada, no persiste antes de confirmar, persiste después de confirmar y aun así rechaza una reserva simultánea en ambas sedes. Otra ejecución combinada de capacidad/traslado/horarios pasó 3/3. La prueba de UI confirma vista de impactos y segundo envío explícito; Vite build y `compileall` pasan. No hubo migración, cambios en Neon, Railway ni producción. T019 [Luna] es la siguiente.
+
+### 2026-11-19 — T015: panel y WhatsApp comparten capacidad (#40)
+
+**Qué:** se conectó creación, reprogramación y cancelación del flujo WhatsApp a la operación transaccional de T014. La consulta de disponibilidad resta las citas activas de todos los negocios del mismo dueño, incluidos intervalos de preparación y estados históricos conocidos. Cuando una confirmación o reprogramación pierde la carrera, el bot conserva la conversación y ofrece horarios recalculados. Hasta T017, una guarda temporal evita mostrar o aceptar nuevas reservas en los negocios posteriores al primero activo; el panel responde 409 con el motivo en disponibilidad y al intentar crear. La reserva y gestión del primer negocio siguen disponibles.
+
+**Dónde:** `backend/api-backend/app/services/db_service.py`, `app/services/appointment_capacity.py`, `app/api/appointments.py`, `app/handlers/booking_handler.py`, `app/handlers/modify_handler.py`, `tests/test_cancel_and_modify_screens.py`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** el panel ya usaba T014, pero el bot escribía directamente en `appointments`, ignorando conflictos globales. Al reprogramar, el bot tampoco recuperaba opciones tras una carrera. Además, una segunda sede no debe aceptar reservas hasta que T017 incorpore el margen de traslado.
+
+**Verificación:** 11 pruebas focales pasan (guarda del segundo negocio, conflicto al crear, reprogramación correcta y conflicto con alternativas, y contratos temporales); `compileall` pasa. La suite amplia de reservas no pudo completarse: el entorno intenta conectar al host `postgres`, que no resuelve aquí. `git diff --check` pasa. No se tocaron Neon, Railway ni producción. T016 [Luna] es la siguiente tarea.
+
+### 2026-11-19 — T017: margen de traslado por dueño (#42)
+
+**Qué:** se añadió un margen único opcional en el dueño y una sección de Configuración compartida por sus negocios. Las sedes posteriores a la primera no ofrecen ni aceptan reservas sin elegirlo, incluso si se elige cero. Disponibilidad amplía los intervalos de otras sedes por el margen en ambos sentidos; la operación transaccional aplica la misma regla al crear y mover. Al aumentar el margen, una comprobación bajo bloqueo del dueño busca citas futuras incompatibles; responde con pares de citas afectados en las zonas locales y conserva el valor anterior. La disponibilidad del panel usa la misma sesión inyectada que la solicitud para mantener aislamiento y permitir prueba de tenant.
+
+**Dónde:** `backend/api-backend/app/models.py`, `app/services/appointment_capacity.py`, `app/services/db_service.py`, `app/api/appointments.py`, `app/api/businesses.py`, `app/schemas/__init__.py`, migración `ca0600000001_owner_travel_margin.py`, `frontend/src/pages/BusinessSettings.tsx`, `frontend/src/services/api.ts`, pruebas de capacidad y panel, spec 010 y este WORKLOG.
+
+**Por qué:** una persona que atiende en varias sedes no puede aceptar citas solapadas ni transiciones sin tiempo para llegar. Cambiar el margen debe mostrar el impacto y no dejar citas incompatibles activas sin decisión.
+
+**Verificación:** con PostgreSQL 16 descartable, la prueba de API crea citas en dos negocios, rechaza y enumera un aumento incompatible, confirma que se conserva el valor anterior, acepta el límite exacto, comprueba horas bloqueadas antes y después de cada sede y valida ambos sentidos. Once pruebas de integración seleccionadas para capacidad, carrera, cancelación, exclusión y traslado pasan. Migración `ca0600000001` downgrade → upgrade pasa. 24 pruebas focales backend, 6 pruebas de Configuración, build Vite, `compileall` y cabeza única Alembic pasan. Una ejecución amplia de guards tuvo 24 aprobadas y 2 fallos ajenos a T017 causados por funciones que usan el `AsyncSessionLocal` configurado a host `postgres`; sus pruebas de capacidad seleccionadas pasan. El contenedor y el socket temporales se retiraron; no se modificó Neon, Railway ni producción. T018 [Luna] es la siguiente tarea.
+
+### 2026-11-19 — T016: reglas de anticipación por negocio (#41)
+
+**Qué:** se añadieron límites opcionales de antelación mínima (horas configurables y persistidas en minutos) y máxima (días) por negocio, vacíos por defecto. La misma ventana se aplica al listar disponibilidad y al crear/reprogramar mediante la operación transaccional. El menú guiado permite avanzar y retroceder por tramos de tres meses sin fijar un horizonte arbitrario, incluso cuando un tramo no presenta horas disponibles. El panel permite borrar ambos valores para volver a no imponer esos límites adicionales.
+
+**Dónde:** `backend/api-backend/app/models.py`, `app/schemas/__init__.py`, `app/api/businesses.py`, `app/services/appointment_capacity.py`, `app/services/db_service.py`, migración `ca0500000001_business_booking_window.py`, `frontend/src/pages/BusinessSettings.tsx`, `frontend/src/services/api.ts`, `frontend/src/types/index.ts`, `backend/api-backend/app/handlers/booking_calendar_handler.py`, `app/services/guided_menu_router.py`, pruebas relacionadas, spec 010 y este WORKLOG.
+
+**Por qué:** la política acordada permite reservar con solo horario/capacidad como límites iniciales y deja al dueño ajustar antelación por negocio; el menú previo solo mostraba tres meses y podía cerrar la búsqueda sin navegación posterior.
+
+**Verificación:** 18 pruebas focales backend pasan para límites por defecto/configurados, gates y navegación; 4 pruebas de BusinessSettings pasan; build Vite pasa. Compilación Python y Alembic reportan una cabeza única `ca0500000001`. En una suite mixta, 57 pruebas pasaron y 2 pruebas de callbacks fallaron por resolver el host `postgres`, no disponible en este entorno. La suite de reservas completa y upgrade de migración requieren un PostgreSQL local; la migración no se aplicó a Neon ni producción. T017 [Luna] sigue.
+
+### 2026-11-19 — T014: capacidad global y operación transaccional (#39)
+
+**Qué:** se creó una operación común que bloquea la fila del dueño antes de comprobar intervalos activos de todos sus negocios y de crear, mover o cancelar. Las rutas REST usan esa operación, validan que cliente y servicio pertenezcan al negocio y devuelven conflicto recuperable sin datos de otras citas. La nueva tabla `appointment_occupancies` guarda intervalos activos con restricción GiST de exclusión por dueño; cancelar elimina la ocupación y conserva la cita. La migración retira la antigua unicidad servicio/fecha, que impedía re-reservar tras cancelar. La consulta reconoce estados activos heredados escritos como texto. No se rellenaron ocupaciones históricas sin evidencia individual; T021 y el inventario previo al despliegue siguen pendientes. T015 debe conectar el bot a esta operación.
+
+**Dónde:** `backend/api-backend/app/services/appointment_capacity.py`, `app/api/appointments.py`, `app/models.py`, `alembic/versions/ca0400000001_owner_appointment_occupancy.py`, `tests/test_tenant_access_guards.py`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** la API confirmaba citas solapadas de un mismo dueño, incluso en carreras y entre negocios, aceptaba referencias de cliente/servicio ajenas y retenía una restricción que bloqueaba la re-reserva después de cancelar.
+
+**Verificación:** tres pruebas nuevas fallaron antes del cambio por 201/200 donde se exigían 409/404; otra reprodujo que un estado heredado `confirmed` no ocupaba agenda. Tras la implementación, diez casos focales PostgreSQL 16 pasan: negocios/servicios/zonas, dueños distintos, concurrencia, movimiento y liberación, cancelación, preparación, legado textual, referencias y exclusión de base. Alembic aprobó upgrade → downgrade → upgrade en base vacía; `compileall`, cabeza única `ca0400000001` y `git diff --check` pasan. Una ejecución amplia de `test_tenant_access_guards.py` dio 20 aprobadas y 5 fallos ajenos a la capacidad por contadores de acceso persistidos y sesión global reutilizada entre bucles async; requiere aislar ese runner antes de usarlo como puerta de fase. El PostgreSQL y sus archivos temporales se eliminaron. No se modificó Neon, Railway ni producción. Próxima T015 [Luna], por lo que se detiene este bloque Sol.
+
+### 2026-11-19 — T012 y T013: cierre del bloque Luna antes de T014 [Sol] (#33, #38)
+
+**Qué:** T012 aplica la decisión del usuario de bloquear un cambio de zona horaria con citas futuras activas, con HTTP 409 y mensaje para revisar/resolverlas; cuando ya no quedan citas futuras activas el cambio puede guardarse. T013 amplía la caracterización a solapamiento parcial entre negocios, servicios y zonas, carreras concurrentes, dueños distintos y re-reserva después de cancelar. La integración confirmó que dos citas del mismo dueño se aceptan solapadas en rutas distintas y bajo concurrencia, y que una restricción única heredada impide reservar de nuevo el mismo servicio/hora después de cancelar. Los tres casos defectuosos están como `xfail(strict=True)` para hacer visibles los fallos conocidos sin dejar la suite en rojo; T014 debe retirar esa marca al corregirlos. Traslado se prueba en T017.
+
+**Dónde:** `backend/api-backend/app/api/businesses.py`, `backend/api-backend/tests/test_business_whatsapp_fields.py`, `backend/api-backend/tests/test_tenant_access_guards.py`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** cerrar el contrato temporal con la decisión D02 y entregar a T014 evidencia reproducible de los defectos de capacidad de A02/A03/A30 antes de implementar integridad concurrente.
+
+**Verificación:** 48 pruebas focales de zona/flujo anteriores pasan. Integración T013 sobre PostgreSQL 16 descartable: 1 aprobada, 3 xfailed estrictas (solapamiento entre negocios, carrera, re-reserva tras cancelación); dueño distinto reserva el mismo instante correctamente. `git diff --check` pasa. El contenedor y volumen descartables se eliminaron; `/tmp` y el socket de Codex se restauraron. No se cambió Neon, Railway ni producción. Próxima tarea T014 requiere Sol; el modelo actual es Luna, por lo que el bloque se pausa aquí.
+
+### 2026-11-19 — T012 en curso: contrato temporal por zona del negocio (#38)
+
+**Qué:** se implementó la conversión de disponibilidad, entradas API, bloqueos y panel para usar la zona IANA del negocio y persistir instantes UTC. Los días se filtran por medianoches locales; el panel muestra y crea citas en hora de negocio; el bot usa la zona en slots, bloqueos y consultas de fechas. El alta permite escoger la zona. La API protege temporalmente negocios activos contra cambios de zona después del alta.
+
+**Dónde:** `app/services/temporal.py`, `app/services/db_service.py`, `app/api/appointments.py`, `app/schemas/__init__.py`, handlers del bot y utilidades/páginas de tiempo del frontend; cobertura temporal y flujo de calendario.
+
+**Por qué:** A01/A09/A15/A22 reproducían cuatro horas de diferencia, fechas UTC incorrectas y dependencia del huso del navegador. Una mutación de zona con citas futuras puede cambiar la hora local presentada aunque el instante UTC no cambie; se requiere revisión previa de citas afectadas.
+
+**Verificación:** backend temporal/negocio 24 pruebas, calendario/menú 20 pruebas, cancelación 2 pruebas; frontend temporal 6 pruebas y `npm run build` pasan. `compileall` pasa. Una tanda combinada de tests de cancelación/modificación/confirmación excedió 25 segundos y se dejó sin resultado; no se considera verificada. No se ejecutó migración de datos ni se modificó Neon/Railway/producción. T012 cerró al fijarse la decisión: se bloquea con citas futuras activas y se permite tras resolverlas.
+
+### 2026-11-19 — T011: mapeo horario histórico previo a migración (#37)
+
+**Qué:** se preparó un preflight sin acceso a base que conserva timestamps originales y solo propone UTC si existe evidencia individual del instante o de hora local más zona IANA original. Los registros inciertos y los bloques con un extremo incierto quedan sin conversión. Se documentaron el cotejo de conteos/horas visibles, la repetición obligatoria del inventario y la reversión. El inventario T002 de 10 citas sin convenio comprobable y 0 bloqueos no autoriza convertir ninguna cita.
+
+**Dónde:** `backend/api-backend/app/services/historical_time_mapping.py`, `backend/api-backend/tests/test_historical_time_mapping.py`, `specs/010-reliable-appointments/historical-time-mapping.md` y `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** D03 y T002 prohíben desplazar fechas por suposición; T012 necesita una frontera clara entre instante nuevo y dato heredado incierto.
+
+**Verificación:** 7 pruebas locales pasan, incluyendo muestra 09:00 local acreditada → 13:00 UTC, preservación del original, conteos por tipo, bloqueo incompleto, falta de fuente/zona y DST ambiguo o inexistente. No se tocó Neon/Railway/producción ni se ejecutó DDL. La comparación de datos reales debe repetirse inmediatamente antes del corte; esta tarea solo preparó el mecanismo y el protocolo.
+
+### 2026-11-19 — T010: regresiones temporales reproducibles (#36)
+
+**Qué:** se amplió la caracterización de A01/A09/A15/A22 con pruebas de entrada manual, conversión de hora guiada y bloqueos, límites del día operativo, fecha inválida, zona del navegador y fecha consultada por el dashboard. No se alteró lógica de producto; T012 queda responsable de unificar el contrato y hacer pasar las pruebas.
+
+**Dónde:** `backend/api-backend/tests/test_appointment_temporal_contract.py`, `frontend/src/utils/temporalContract.test.ts`, `frontend/src/pages/Dashboard.temporalContract.test.tsx` y `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** registrar fallas comprobadas y sus diferencias de 4 horas / cruce de fecha antes de preparar la migración histórica T011 y la corrección de aplicación T012.
+
+**Verificación:** backend: 5 casos fallan reproduciendo los defectos actuales y 1 caso de offset explícito pasa; frontend: 3 casos fallan reproduciendo hora/fecha dependientes del navegador y consulta de día UTC. Las fallas son esperadas por T010. `git diff --check` pasó. `tsc --noEmit` sigue fallando por errores preexistentes fuera de estos archivos (`BusinessOnboarding`/`TestUI` imports sin uso y tipos de `authStore.test.ts`); después de corregir el uso de `process` en estas pruebas, no reporta errores en archivos T010. No se ejecutaron migraciones ni se tocó producción.
+
+### 2026-11-19 — T042/T009: vínculo visible y menú WhatsApp multi-negocio (#35)
+
+**Qué:** se completó T042 mostrando en `/admin` la sede a la que está asignado el número compartido y pidiendo confirmación antes de moverlo; se completó T009 con selección de negocio para clientes, persistencia por dueño/teléfono y versión del vínculo, validación de opciones obsoletas o suspendidas, comando `cambiar negocio`, manejo de nombres/direcciones no distinguibles y paginación dentro de 10 filas.
+
+**Dónde:** `backend/api-backend/main.py`, `app/models.py`, `app/services/db_service.py`, migración `alembic/versions/ca0300000002_owner_whatsapp_conversation_state.py`, pruebas backend y `frontend/src/pages/platform/AdminBusinessDetail.tsx`; contrato actualizado en `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** el Phone Number ID identifica al dueño con varias sedes. El cliente debe elegir una sede antes de consultar datos tenant; la elección no puede sobrevivir silenciosamente a un cambio de vínculo o suspensión, y una reasignación administrativa debe dejar claro qué sede pierde el canal.
+
+**Verificación:** webhook completo 34/34; configuración backend 7/7; pruebas UI de administración y de ocultamiento de identificadores al dueño 15/15; build Vite pasó; migración Alembic `ca0300000002` upgrade/downgrade/re-upgrade pasó contra PostgreSQL 16 descartable. `alembic heads` mostró `ca0300000002` y `git diff --check` pasó. Dos pruebas con fixture de integración `TEST_DATABASE_URL` quedaron omitidas por falta de esa variable; el test de migración sí corrió con el contenedor efímero. Se detuvo el puente local y se eliminó el contenedor. No se modificaron Neon, Railway ni producción; US8 conserva su integración final pendiente de T041.
+
+### 2026-11-19 — T008: vínculo único de WhatsApp por dueño (#34)
+
+**Qué:** se creó `OwnerWhatsAppBinding` con unicidad por dueño y Phone Number ID, versión y ancla de compatibilidad. La migración copia vínculos existentes y se detiene ante negocios sin dueño o dueños con varios números diferentes; el downgrade exige que la ancla antigua siga concordando. La configuración de `/admin` escribe el vínculo canónico y la ancla de forma conjunta, rechaza conflictos entre dueños y mueve el ancla de manera explícita dentro del mismo dueño. El resolver devuelve solo negocios activos del dueño. El webhook entra directo si hay uno, informa indisponibilidad si no hay ninguno y, con varios, se detiene antes de contexto/servicios/cuota hasta que T009 incorpore el menú. Los estados de Meta usan el mensaje saliente conocido para atribuir el negocio correcto; sin prueba suficiente cuando hay varias sedes, quedan no resueltos.
+
+**Dónde:** `app/models.py`, `alembic/versions/ca0300000001_owner_whatsapp_bindings.py`, `app/api/platform_businesses.py`, `app/services/db_service.py`, `app/services/message_ledger.py`, `main.py` y pruebas focales en `backend/api-backend/tests/`; estado en `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** un Phone Number ID debe identificar al dueño y sus negocios autorizados sin atribución arbitraria ni fuga entre tenants; la columna antigua permanece como soporte de reversión durante el corte gradual.
+
+**Verificación:** el test T008 de resolución pasó tras fallar inicialmente por ausencia de `owner_id`; la prueba de estados compartidos pasó tras fallar inicialmente por atribución al negocio ancla. PostgreSQL 16 local descartable: resolución y ledger 15/15; configuración y unicidad administrativa 3/3; migración en base separada, upgrade/downgrade/reupgrade y rechazo de doble número por dueño 1/1. Pruebas unitarias de configuración 6/6 y webhook focal 6/6. Archivo completo del webhook: 25 pasan y cuatro T007 siguen RED por menú, opción inválida y persistencia/cambio de elección de T009. `alembic heads` mostró `ca0300000001`; `git diff --check` aprobó tras este registro. Ambas bases eran locales y se eliminó su contenedor. No se modificaron Neon, Railway ni producción.
+
+### 2026-11-19 — T007: contratos de selección WhatsApp por dueño
+
+**Qué:** se completaron pruebas de caracterización para entrada con cero, uno y varios negocios activos, dirección ausente, opciones indistinguibles, opción inválida y selección persistida/cambiada al reanudar. La prueba obtiene los IDs de selección de las filas emitidas por el propio menú, usando el campo `list_payload` ya normalizado por el extractor WhatsApp; no fija un formato de ID interno.
+
+**Dónde:** `backend/api-backend/tests/test_webhook_endpoints_ci.py`, `specs/010-reliable-appointments/tasks.md` y esta entrada.
+
+**Por qué:** fijar las condiciones de seguridad y el comportamiento esperado antes de adaptar el vínculo global del Phone Number ID en T008 y el menú en T009.
+
+**Verificación:** las 6 pruebas nuevas fallan en el punto actual de resolución (`main.py` intenta leer `business_info["id"]` aunque la respuesta de contrato contiene dueño y lista de negocios); no se reportan como pruebas verdes. Las 3 pruebas existentes de ruteo a negocio único y Phone Number ID desconocido pasaron. `git diff --check` pendiente tras el registro. No se modificó código de producto ni se consultaron servicios externos.
+
+### 2026-11-19 — Fase 010: avance del bloque Luna #33
+
+**Qué:** T004–T006, T020, T033 y T037 quedan completadas; T007, T010, T013 y T019 continúan abiertas según cobertura pendiente y dependencias. Se habilitó PostgreSQL 16 local descartable para las pruebas autorizadas y se eliminó al finalizar. Durante la primera configuración fallida del runner, los archivos bajo `/tmp` afectados por el contenedor se restauraron según el grupo previamente conservado y se retiraron únicamente los sockets PostgreSQL creados por esa prueba; `/tmp` quedó verificado como `root:root 1777` y no quedaron archivos UID 70 ni sockets `.s.PGSQL.5432`. No se tocaron archivos del proyecto por ese incidente ni servicios externos.
+
+**Dónde:** cambios de T005/T006 en API/UI y migración; T020 en `customers.py`, `services.py`, modelo y migración; T033 en formularios de citas; T037 en login, límites persistentes, modelo y migración; pruebas focales backend/frontend; `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** avanzar solo con las tareas Luna de la fase aprobada, validar aislamiento, archivo, interfaz y protección de acceso sin alterar datos externos.
+
+**Verificación:** PostgreSQL 16 descartable: pruebas de tenant/archivo/login seleccionadas 5/5; la integración anterior de T004 dio 10/10 y el frontend focal 3/3. `npm run build` aprobó. `test_appointment_temporal_contract.py` reproduce 2 defectos actuales (fecha imposible aceptada y hora sin zona aceptada) y 1 caso de offset aprobado. Las pruebas T013 reproducen sobreventa secuencial y concurrente (ambas solicitudes reciben 201); las dos pruebas T007 fallan en el comportamiento actual porque el webhook espera un negocio único (`KeyError: 'id'`). Estos fallos son evidencia de trabajo pendiente, no resultados verdes. `git diff --check` aprobó tras esta anotación y `alembic heads` muestra una única cabeza `ca0200000001`. El runner no montó `/tmp` del host. No se modificaron Neon, Railway ni producción.
+
+### 2026-11-19 — Diseño técnico T003 de la fase 010 (#32)
+
+**Qué:** se reconstruyó y completó el plan técnico de T003 luego de que el script de preparación Spec Kit copiara la plantilla sobre `plan.md`. El diseño define ocupación por dueño, exclusión de intervalos en PostgreSQL más bloqueo transaccional para traslado, operación de agenda compartida, zonas IANA/UTC, selección/idempotencia de WhatsApp, cambios de traslado/dirección y migración gradual con procedencia. T003 queda completada; no se implementó código ni se modificó Neon.
+
+**Dónde:** `specs/010-reliable-appointments/{plan.md,research.md,data-model.md,contracts/README.md,tasks.md}` y este WORKLOG.
+
+**Por qué:** concretar las puertas técnicas previas a implementación y evitar que rutas o canales separen sus reglas de disponibilidad.
+
+**Verificación:** revisión cruzada del plan contra decisiones D01–D32, FR-01–FR-27, SC-01–SC-09, modelo, contratos, recorrido y dependencias de 43 tareas; `git diff --check`; búsqueda de afirmaciones sobre Neon y extensión SQL para mantenerlas como fotografía histórica/no verificadas. El script `setup-plan.sh --json` fue ejecutado por la guía del skill y reemplazó `plan.md` con plantilla; el plan se reconstruyó a partir de la spec y artefactos recuperables. No se ejecutaron pruebas de producto ni migraciones.
+
+### 2026-11-19 — Inventario histórico T002 completado (#31)
+
+**Qué:** se consultó la rama `production` de Neon en solo lectura. Hay 10 citas (9 confirmadas, 1 cancelada), todas pasadas según su instante guardado, sin citas futuras activas; tres tienen fecha de cita anterior a creación. No hay bloques ni excepciones de horario. Se clasificaron como no comprobables por cita la hora local originalmente elegida, los términos del servicio y la dirección comunicada; el catálogo y perfil actuales no se usan como acuerdo histórico. Se completó T002 y se dejó T003 pendiente para Sol.
+
+**Dónde:** `specs/010-reliable-appointments/{research.md,tasks.md,spec.md,plan.md}` y este WORKLOG; consultas SELECT al proyecto Neon `hidden-flower-89025402`, rama `production`, base `neondb`.
+
+**Por qué:** sustentar D03 con las filas actuales, distinguir valores almacenados de acuerdos demostrables y definir el inventario que deberá repetirse antes de migrar.
+
+**Verificación:** esquema de `appointments`, `services`, `businesses`, `time_blocks`, `schedule_exceptions` y tablas de eventos; consultas acotadas sin nombres, teléfonos ni contenido de mensajes, con resultado no truncado para las 10 citas; `git diff --check`. No se modificó producción ni se ejecutaron pruebas de producto.
+
+### 2026-11-19 — Acceso de lectura para completar T002 (#31)
+
+**Qué:** se comprobó la disponibilidad de la CLI local de Railway y el contexto de datos; la cuenta está autenticada, pero la consulta de variables falló al conectar con su API. Se localizó la integración directa de Neon y se ofreció su conexión para ejecutar el inventario pendiente de T002. La tarea permanece abierta hasta clasificar filas reales con acceso de solo lectura.
+
+**Dónde:** `specs/010-reliable-appointments/research.md` y este WORKLOG; comprobaciones de acceso locales sin cambios de infraestructura.
+
+**Por qué:** completar la clasificación histórica con evidencia de las citas existentes y evitar migrar horas, términos o direcciones por suposición.
+
+**Verificación:** `railway whoami --json` confirmó sesión local, `railway status --json` indicó proyecto no vinculado y la consulta de variables con IDs explícitos falló por conexión con la API; la integración Neon aparece disponible sin conexión. No se consultaron registros ni se modificó producción.
+
+### 2026-11-19 — T001 de la fase 010 y evidencia local de T002 (#31)
+
+**Qué:** se formalizaron en el plan los estados y sus correcciones auditadas, reglas de validación horaria, duración/preparación, antelación, incremento, traslado, horarios, cierres y revalidación transaccional; T001 quedó hecha. T002 confirmó en modelos y migraciones que citas antiguas no guardan términos/dirección y que la migración de fecha no documenta una conversión de zona reproducible. Se registró que el inventario de filas activas/fechas sigue pendiente de Neon en solo lectura.
+
+**Dónde:** `specs/010-reliable-appointments/plan.md`, `specs/010-reliable-appointments/tasks.md`, `specs/010-reliable-appointments/research.md` y este WORKLOG.
+
+**Por qué:** cerrar el contrato documental de T001 con evidencia del esquema y no presentar como completo el análisis de históricos que requiere inspección de las filas actuales.
+
+**Verificación:** contraste con `app/models.py`, las migraciones inicial y `265985bd8541`, `db_service.py`, el backlog #19 y consultas de disponibilidad. La conexión local configurada no está disponible; no se consultaron filas de producción, no se alteraron datos ni se ejecutaron pruebas de producto.
+
+### 2026-11-19 — Cambio de modelo antes de tareas Luna/Sol (#30)
+
+**Qué:** se añadió la obligación de comprobar el modelo antes de cada tarea asignada a Luna o Sol; si no coincide, detenerse y pedir al usuario el cambio antes de ejecutarla o delegarla. Si ya coincide, continuar.
+
+**Dónde:** `AGENTS.md`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** respetar la asignación de modelos y el control de costo decidido por el usuario.
+
+**Verificación:** lectura de ambas reglas y `git diff --check`; no se ejecutaron tareas de la fase 010 ni se cambió el modelo.
+
+### 2026-11-19 — Cierre de reglas y selección de la fase 010 (#29)
+
+**Qué:** se corrigió SC-09 para no prometer términos que las citas antiguas no registran; se fijaron D31–D32 para editar el margen de traslado y la dirección sin invalidar ni cambiar silenciosamente citas futuras; se añadieron FR-27, T043 y los escenarios correspondientes al plan, modelo, contratos y recorrido. Se seleccionó `specs/010-reliable-appointments/` en `.specify/feature.json`. T001–T003 permanecen pendientes como trabajo documental y de inventario previo a programar; el resto de detalles se resolverá en las tareas de implementación.
+
+**Dónde:** `docs/BANCO_DECISIONES_CITAS_2026-11-18.md`, `specs/010-reliable-appointments/{spec.md,plan.md,tasks.md,research.md,data-model.md,contracts/README.md,quickstart.md}`, `.specify/feature.json` y este WORKLOG.
+
+**Por qué:** dejar explícitos los compromisos de citas existentes y dirigir los próximos comandos de Spec Kit a la fase correcta, sin modificar código ni datos de producción.
+
+**Verificación:** `check-prerequisites.sh --json --require-tasks --include-tasks` devuelve la fase 010 y sus artefactos; lectura cruzada de 43 tareas únicas (38 Luna, 5 Sol), FR-01–FR-27, SC-01–SC-09 y US1–US8; revisión de espacios finales y `git diff --check`. No se ejecutaron pruebas de producto ni migraciones.
+
+### 2026-11-19 — Cierre documental de ambigüedades y plan 010 (#28)
+
+**Qué:** se definió el tratamiento de citas anteriores sin términos originales verificables: se muestran como no comprobadas y, si son futuras y activas, se bloquean ofertas potencialmente coincidentes del dueño hasta confirmar un intervalo operativo con auditoría, sin presentarlo como acuerdo original. El menú indica dirección ausente y evita opciones indistinguibles. El teléfono público puede repetirse entre negocios y deja de ser clave de identidad o enrutamiento. Se creó el plan 010 con investigación local, modelo, contratos y recorrido de verificación; siguen pendientes T001–T003 y la aceptación de tareas antes de código.
+
+**Dónde:** `specs/010-reliable-appointments/{spec.md,tasks.md,plan.md,research.md,data-model.md,quickstart.md,contracts/README.md}`, `AGENTS.md` y este WORKLOG.
+
+**Por qué:** resolver las tres discrepancias restantes y aportar el plan requerido por la constitución sin ejecutar la fase ni tocar la fase 007.
+
+**Verificación:** lectura cruzada de spec, tareas y artefactos; 42 tareas únicas (37 Luna, 5 Sol), 26 requisitos y 9 criterios; vínculos locales existentes, sin espacios sobrantes ni cambios de código. No se ejecutaron pruebas de producto ni se consultó o modificó producción.
+
+### 2026-11-19 — Alineación de spec y tareas de citas confiables (#27)
+
+**Qué:** se resolvieron seis hallazgos documentales: US8 cierra tras las pruebas de reserva y traslado de fases posteriores; se añadió T042 para gestionar el vínculo compartido desde `/admin`; se especificó evidencia persistida de una conversación real para «WhatsApp comprobado»; T034 cubre también la confirmación inicial; T023 exige revisión explícita de servicios existentes sin margen elegido; y el flujo de cero negocios activos informa indisponibilidad sin ofrecer reservas. La lista queda en 42 tareas: 37 Luna y 5 Sol.
+
+**Dónde:** `specs/010-reliable-appointments/spec.md`, `specs/010-reliable-appointments/tasks.md` y este WORKLOG.
+
+**Por qué:** eliminar discrepancias de cobertura y dependencias antes de elaborar el plan técnico, sin alterar las decisiones D01–D30.
+
+**Verificación:** contraste documental de US8, FR-09, FR-17, FR-19, FR-24, FR-25 y SC-07/SC-09 con T007–T009, T014–T017, T023, T034, T039–T042; comprobación de IDs, asignaciones, dependencias y `git diff --check`. No se ejecutaron pruebas de producto ni se modificó producción.
+
+### 2026-11-19 — Reglas finales de configuración de citas para la spec 010 (#26)
+
+**Qué:** se registraron D24–D30: antelación sin límites iniciales, incremento inicial de 15 minutos editable por negocio, margen de traslado único elegido antes de reservar en un segundo negocio, preparación elegida al crear cada servicio y contenida en el horario, retiro del campo de notas y corrección controlada/auditable de estados. La spec y las 41 tareas se ajustaron sin cambiar asignaciones Luna/Sol.
+
+**Dónde:** `docs/BANCO_DECISIONES_CITAS_2026-11-18.md`, `specs/010-reliable-appointments/spec.md` y `specs/010-reliable-appointments/tasks.md`.
+
+**Por qué:** cerrar decisiones de producto antes del plan técnico y separar incremento de horas, preparación y traslado, que tienen efectos distintos sobre la disponibilidad.
+
+**Verificación:** contraste de las respuestas de usuario con D24–D30, requisitos y tareas afectados; revisión de formato y conteos documentales. No se ejecutaron pruebas de producto ni se tocó producción.
+
+### 2026-11-19 — Decisiones de producto y alcance multi-negocio de la spec 010 (#25)
+
+**Qué:** se registraron D01–D18 y cinco reglas adicionales D19–D23: un dueño atiende en varios negocios desde un número WhatsApp compartido, el cliente elige negocio solo cuando hay varios activos, se comprueba la agenda global y traslado configurable, se advierten horarios superpuestos, no hay máximo comercial fijo y pagos quedan diferidos. La spec 010 y sus tareas se reordenaron: 41 tareas, 36 Luna y 5 Sol. Quedan pendientes valores iniciales y contratos detallados antes de implementar.
+
+**Dónde:** `docs/BANCO_DECISIONES_CITAS_2026-11-18.md`, `specs/010-reliable-appointments/spec.md`, `specs/010-reliable-appointments/tasks.md` y `.specify/memory/constitution.md`.
+
+**Por qué:** el usuario aclaró que multi-negocio y agenda del dueño son parte de esta fase, mientras plan/método de pago van a otra; la constitución anterior exigía plan pagado antes de multi-negocio. Se documentó la enmienda y su impacto de migración, manteniendo la baseline como descripción del código actual.
+
+**Verificación:** se cotejaron respuestas D01–D23, trazabilidad A01–A31, conteo de 41 IDs/36 Luna/5 Sol y formato sin errores de espacios en los archivos modificados. No se ejecutaron pruebas de producto ni se tocó producción porque el cambio fue documental.
+
+### 2026-11-19 — Spec 010 y tareas de citas confiables (#24)
+
+**Qué:** se creó una especificación de corrección del flujo de citas y una lista dependiente de 38 tareas (33 Luna, 5 Sol), con expansión comercial condicionada y las decisiones D01–D18 aún abiertas. No se implementó producto.
+
+**Dónde:** `specs/010-reliable-appointments/spec.md`, `specs/010-reliable-appointments/tasks.md` y estado #24 en este WORKLOG.
+
+**Por qué:** convertir los 31 hallazgos auditados en alcance comprobable y tareas de ejecución futura, ajustadas al objetivo actual de Turno y con el menor modelo razonable por tarea.
+
+**Verificación:** revisión de trazabilidad A01–A31, conteo T001–T038 y asignaciones Luna/Sol; comprobación de formato con `git diff --check`. No se ejecutaron pruebas de producto ni se accedió a producción porque el cambio es documental.
+
+### 2026-11-18 — Auditoría integral y banco de decisiones de citas (#23)
+
+**Qué:** se consolidaron 31 hallazgos anteriores y nuevos en un informe con evidencia, impacto, recomendación, prioridad y certeza; se prepararon 18 preguntas de selección múltiple con opción recomendada y distinción entre corrección del MVP y alcance futuro. No se implementó ningún cambio de producto.
+
+**Dónde:** `docs/AUDITORIA_INTEGRAL_CITAS_2026-11-18.md` y `docs/BANCO_DECISIONES_CITAS_2026-11-18.md`; se actualizó el estado de #23 en este WORKLOG.
+
+**Por qué:** el usuario pidió un último recorrido completo de funcionalidades y procesos antes de planificar, sin perder los hallazgos previos y con decisiones fáciles de responder.
+
+**Verificación:** contraste de baseline, constitución, specs 001/007/008, rutas, handlers, servicios, modelos y UI; pytest local 19/19 en horarios/horas/zona y 40/40 en webhook/autenticación; pruebas puntuales en SQLite en memoria para borrado de cliente, borrado de servicio y re-reserva tras cancelación; reproducción de 09:45, “pasado mañana” y conversión 10:00 UTC → 06:00 Santo Domingo; `git diff --check` sin errores. No se consultaron ni modificaron datos o servicios de producción.
+
+### 2026-11-18 — Análisis de reservas, cierres y alcance para negocios con citas
+
+**Qué:** revisión de solo lectura de los flujos de disponibilidad, creación y modificación de citas, calendario conversacional, excepciones de horario y pantallas del dueño. Se identificaron riesgos verificables para priorización, sin implementar cambios de producto.
+
+**Dónde:** `specs/000-project-baseline/`, `specs/005-future-booking-calendar/`, `specs/007-platform-admin-access-ui/`, `specs/008-general-purpose-appointments/`, `backend/api-backend/app/{api,handlers,services,models.py,schemas/}` y `frontend/src/{pages,services/}`. Esta entrada es el único cambio documental de la tarea.
+
+**Por qué:** solicitud del usuario de evaluar discrepancias, límites de citas y fechas, cierres, adaptación a distintos negocios y experiencia de usuario antes de decidir cambios.
+
+**Verificación:** contraste estático entre especificaciones, rutas, modelos y UI; no se ejecutaron pruebas ni se consultó producción. Los hallazgos y recomendaciones se entregan al usuario en la respuesta del análisis.
 
 ### 2026-11-11 — Corrección del deploy git: API de credenciales WhatsApp
 

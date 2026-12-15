@@ -90,7 +90,7 @@ Cliente → [WhatsApp: "Quiero agendar para el lunes a las 3"]
           → Crear Appointment con estado P (Pending)
           → Persistir evento en ProcessedChannelEvent (idempotencia)
       → Step 5: Response Builder
-        → "✅ Cita agendada: lunes 30 de junio, 3:00pm - Corte de cabello"
+        → "✅ Cita agendada: lunes 30 de junio, 3:00pm - Servicio seleccionado"
         → WhatsApp Client → send_message()
       → Step 6: Background (opcional)
         → Scheduler agenda recordatorio 24h antes

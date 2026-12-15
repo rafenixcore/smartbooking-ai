@@ -14,7 +14,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Business, MessageEvent
+from app.models import Business, MessageEvent, OwnerWhatsAppBinding
 
 _STATUS_RANK = {"created": 0, "sent": 1, "failed": 2, "delivered": 3, "read": 4}
 
@@ -202,13 +202,15 @@ async def record_whatsapp_status_payload(
                 continue
             metadata = value.get("metadata", {})
             phone_id = metadata.get("phone_number_id") if isinstance(metadata, Mapping) else None
-            business_id = (
+            bound_owner_id = (
                 await db.scalar(
-                    select(Business.id).where(Business.whatsapp_phone_number_id == phone_id)
+                    select(OwnerWhatsAppBinding.owner_id).where(
+                        OwnerWhatsAppBinding.phone_number_id == phone_id
+                    )
                 )
-                if isinstance(phone_id, str) and phone_id
+                if isinstance(phone_id, str) and phone_id and statuses
                 else None
-            ) if statuses else None
+            )
             for item in statuses:
                 if not isinstance(item, Mapping):
                     ignored += 1
@@ -218,13 +220,36 @@ async def record_whatsapp_status_payload(
                 if not isinstance(message_id, str) or not message_id or not isinstance(status, str) or not status:
                     ignored += 1
                     continue
-                if business_id is None:
+                if bound_owner_id is None:
                     unresolved += 1
                     continue
+                event_key = _event_key("message", message_id)
+                known_businesses = (await db.scalars(
+                    select(MessageEvent.business_id)
+                    .join(Business, Business.id == MessageEvent.business_id)
+                    .where(
+                        MessageEvent.channel == "whatsapp",
+                        MessageEvent.event_key == event_key,
+                        Business.owner_id == bound_owner_id,
+                    )
+                )).all()
+                if len(set(known_businesses)) == 1:
+                    business_id = known_businesses[0]
+                elif known_businesses:
+                    unresolved += 1
+                    continue
+                else:
+                    owner_businesses = (await db.scalars(
+                        select(Business.id).where(Business.owner_id == bound_owner_id)
+                    )).all()
+                    if len(owner_businesses) != 1:
+                        unresolved += 1
+                        continue
+                    business_id = owner_businesses[0]
                 existing_other_business = await db.scalar(
                     select(MessageEvent.business_id).where(
                         MessageEvent.channel == "whatsapp",
-                        MessageEvent.event_key == _event_key("message", message_id),
+                        MessageEvent.event_key == event_key,
                         MessageEvent.business_id != business_id,
                     )
                 )

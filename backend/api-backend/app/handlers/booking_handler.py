@@ -9,6 +9,7 @@ from app.core.response_builder import BotReply
 from app.services import db_service
 from app.services.conversation_manager import conversation_manager
 from app.utils import telegram_ui
+from app.utils.appointment_messages import appointment_location_lines
 from app.utils.date_parse import format_date_human_es
 from app.utils.time_parser import (
     filter_slots_by_hhmm_range,
@@ -158,6 +159,9 @@ def _build_confirmation_text(
     service_name: str,
     date_str: str,
     slot: Dict,
+    *,
+    business_name: str | None = None,
+    location_address: str | None = None,
 ) -> BotReply:
     who = customer_name or "cliente"
     hour = slot.get("start_time", "")
@@ -167,9 +171,77 @@ def _build_confirmation_text(
         "Resumen de la cita:\n"
         f"📋 Servicio: {service_name}\n"
         f"📅 Fecha: {date_show}\n"
-        f"⏰ Hora: {hour}\n\n"
+        f"⏰ Hora: {hour}\n"
+        f"{appointment_location_lines(business_name, location_address)}\n\n"
         "¿Confirmo esta cita?",
         keyboard=telegram_ui.with_footer(telegram_ui.confirm_booking_buttons()),
+    )
+
+
+async def _offer_alternative_dates(
+    business_id: int,
+    phone_number: str,
+    service_id: int,
+    pending_data: Dict,
+    unavailable_date: str,
+    message: str,
+) -> BotReply:
+    """Recover a sold-out/stale slot with selectable dates, never an empty slot grid."""
+    clean_pending = dict(pending_data)
+    for key in (
+        "date", "time", "time_daypart_range", "selected_slot", "available_slots", "slot_page",
+        "suggested_days", "calendar_days", "calendar_months", "calendar_weeks",
+        "calendar_selected_month", "calendar_selected_week",
+    ):
+        clean_pending.pop(key, None)
+    clean_pending["service_id"] = service_id
+    try:
+        start_date = date_type.fromisoformat(str(unavailable_date)) + timedelta(days=1)
+    except ValueError:
+        start_date = await db_service.get_business_today(business_id)
+
+    next_days = await db_service.get_next_available_days(
+        business_id=business_id,
+        service_id=service_id,
+        from_date=start_date,
+        limit=3,
+        max_days=14,
+    )
+    if next_days:
+        clean_pending["suggested_days"] = next_days
+        await conversation_manager.update_context(
+            business_id,
+            phone_number,
+            {
+                "current_intent": "book_appointment",
+                "state": "awaiting_date",
+                "pending_data": clean_pending,
+            },
+        )
+        days_text = "Estos son los próximos días con disponibilidad. Elegí uno:"
+        return BotReply(
+            f"{message}\n\n{days_text}",
+            keyboard=telegram_ui.with_footer(telegram_ui.day_buttons(next_days)),
+        )
+
+    from app.handlers.booking_calendar_handler import handle_booking_month
+
+    today = await db_service.get_business_today(business_id)
+    try:
+        target = date_type.fromisoformat(str(unavailable_date))
+        month_offset = max(0, (target.year - today.year) * 12 + target.month - today.month)
+    except ValueError:
+        month_offset = 0
+    clean_pending["calendar_month_offset"] = month_offset
+    month_reply = await handle_booking_month(
+        business_id,
+        phone_number,
+        {"pending_data": clean_pending},
+        month_offset=month_offset,
+    )
+    return BotReply(
+        f"{message}\n\n{month_reply}",
+        keyboard=getattr(month_reply, "keyboard", telegram_ui.with_footer([])),
     )
 
 
@@ -202,7 +274,14 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
     # 1. Verificar si el cliente existe
     if not customer_id:
         # Recuperar cliente por canal por si se perdió contexto (evita pedir nombre repetido).
-        existing = await db_service.get_customer_by_channel(business_id, phone_number)
+        try:
+            existing = await db_service.get_customer_by_channel(business_id, phone_number)
+        except db_service.DuplicateCustomerMatchError:
+            return BotReply(
+                "El negocio necesita revisar fichas duplicadas para este teléfono antes de continuar. "
+                "Por favor, contacta directamente al negocio.",
+                keyboard=telegram_ui.with_footer([]),
+            )
         if existing:
             customer_id = existing["id"]
             existing_name = existing.get("name") or context.get("customer_name")
@@ -227,9 +306,16 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
             return "Para continuar con gusto, ¿me podría compartir su nombre, por favor? 😊"
 
         # Crear cliente
-        result = await db_service.find_or_create_customer(
-            business_id=business_id, phone=phone_number, name=customer_name
-        )
+        try:
+            result = await db_service.find_or_create_customer(
+                business_id=business_id, phone=phone_number, name=customer_name
+            )
+        except db_service.DuplicateCustomerMatchError:
+            return BotReply(
+                "El negocio necesita revisar fichas duplicadas para este teléfono antes de continuar. "
+                "Por favor, contacta directamente al negocio.",
+                keyboard=telegram_ui.with_footer([]),
+            )
 
         customer = result["customer"]
         customer_id = customer["id"]
@@ -316,7 +402,8 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
             from app.services.no_services_nlu import NO_SERVICES_GENERIC
             return BotReply(NO_SERVICES_GENERIC, keyboard=telegram_ui.with_footer([]))
 
-        # Para MVP: usar el servicio conocido si existe, si no el primero de la lista
+        # No ofrecer disponibilidad con un servicio implícito. El cliente debe
+        # elegirlo antes de calcular duración, preparación y capacidad.
         service_for_query = None
         if pending_data.get("service"):
             service_for_query = next(
@@ -324,7 +411,19 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
                 None,
             )
         if not service_for_query:
-            service_for_query = services_all[0]
+            await conversation_manager.update_context(
+                business_id,
+                phone_number,
+                {
+                    "current_intent": "book_appointment",
+                    "state": "awaiting_service",
+                    "pending_data": pending_data,
+                },
+            )
+            return BotReply(
+                "Primero elegí el servicio para buscar horarios compatibles:",
+                keyboard=telegram_ui.with_footer(telegram_ui.service_buttons(services_all)),
+            )
 
         availability = await db_service.get_availability(
             business_id=business_id,
@@ -332,6 +431,18 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
             date=pending_data["date"],
             preferred_time=None,
         )
+        if availability.get("error") == "travel_configuration_required":
+            return BotReply(
+                availability.get("detail") or "Las reservas en este negocio todavía no están habilitadas.",
+                keyboard=telegram_ui.with_footer([]),
+            )
+        if availability.get("error") == "schedule_not_configured":
+            await conversation_manager.clear_pending_data(business_id, phone_number)
+            return BotReply(
+                "El negocio no configuró un horario para ese día. "
+                "Por favor, contacta directamente al negocio para consultar disponibilidad.",
+                keyboard=telegram_ui.with_footer([]),
+            )
         slots = availability.get("available_slots", [])
         dr = pending_data.get("time_daypart_range")
         if isinstance(dr, dict) and dr.get("start") and dr.get("end"):
@@ -340,52 +451,14 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
         date_show = format_date_human_es(str(pending_data["date"]))
 
         if not slots:
-            from datetime import date as _date_type
-            try:
-                next_from = _date_type.fromisoformat(str(pending_data["date"])) + timedelta(days=1)
-            except Exception:
-                next_from = None
-            next_days = (
-                await db_service.get_next_available_days(
-                    business_id=business_id,
-                    service_id=service_for_query["id"],
-                    from_date=next_from,
-                    limit=3,
-                    max_days=14,
-                )
-                if next_from
-                else []
-            )
-            pending_data.pop("date", None)
-            if next_days:
-                pending_data["suggested_days"] = next_days
-                await conversation_manager.update_context(
-                    business_id,
-                    phone_number,
-                    {
-                        "current_intent": "book_appointment",
-                        "state": "awaiting_date",
-                        "pending_data": pending_data,
-                    },
-                )
-                return BotReply(
-                    f"El <b>{date_show}</b> no tenemos horarios disponibles. "
-                    "Los próximos días con disponibilidad son:\n\n¿Cuál preferís?",
-                    keyboard=telegram_ui.with_footer(telegram_ui.day_buttons(next_days)),
-                )
-            await conversation_manager.update_context(
+            return await _offer_alternative_dates(
                 business_id,
                 phone_number,
-                {
-                    "current_intent": "book_appointment",
-                    "state": "awaiting_date",
-                    "pending_data": pending_data,
-                },
-            )
-            return BotReply(
-                f"Lo siento, el <b>{date_show}</b> no tenemos horarios disponibles. "
-                "¿Querés probar otro día?",
-                keyboard=telegram_ui.with_footer([]),
+                service_for_query["id"],
+                pending_data,
+                str(pending_data["date"]),
+                f"El <b>{date_show}</b> no tiene horarios disponibles para "
+                f"{service_for_query['name']}.",
             )
 
         page_info = _paginate_slots(slots, page=0)
@@ -459,11 +532,14 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
                 "pending_data": {**pending_data, "service_id": service["id"]},
             },
         )
+        business = await db_service.get_business(business_id)
         return _build_confirmation_text(
             context.get("customer_name", "Cliente"),
             service["name"],
             date_str,
             selected_slot,
+            business_name=business.get("name"),
+            location_address=business.get("address"),
         )
 
     # Resolver service_id desde el nombre
@@ -487,6 +563,19 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
             date=date_str,
             preferred_time=time_str if time_str else None,
         )
+        if availability.get("error") == "travel_configuration_required":
+            await conversation_manager.clear_pending_data(business_id, phone_number)
+            return BotReply(
+                availability.get("detail") or "Las reservas en este negocio todavía no están habilitadas.",
+                keyboard=telegram_ui.with_footer([]),
+            )
+        if availability.get("error") == "schedule_not_configured":
+            await conversation_manager.clear_pending_data(business_id, phone_number)
+            return BotReply(
+                "El negocio no configuró un horario para ese día. "
+                "Por favor, contacta directamente al negocio para consultar disponibilidad.",
+                keyboard=telegram_ui.with_footer([]),
+            )
 
         slots = availability.get("available_slots", [])
         dr = pending_data.get("time_daypart_range")
@@ -552,11 +641,14 @@ async def handle_book_appointment(nlu_result: Dict, context: Dict) -> str:
                     },
                 },
             )
+            business = await db_service.get_business(business_id)
             return _build_confirmation_text(
                 context.get("customer_name", "Cliente"),
                 service["name"],
                 date_str,
                 exact_slot,
+                business_name=business.get("name"),
+                location_address=business.get("address"),
             )
 
         # 6. Guardar slots y ofrecer alternativas cuando la hora exacta no existe
@@ -689,11 +781,14 @@ async def handle_slot_selection(nlu_result: Dict, context: Dict) -> str:
             "pending_data": updated_pending,
         },
     )
+    business = await db_service.get_business(business_id)
     return _build_confirmation_text(
         context.get("customer_name", "Cliente"),
         updated_pending.get("service", "servicio"),
         pending_data.get("date", ""),
         selected_slot,
+        business_name=business.get("name"),
+        location_address=business.get("address"),
     )
 
 
@@ -767,6 +862,11 @@ async def handle_booking_confirmation(nlu_result: Dict, context: Dict) -> str:
             date=str(pending_data.get("date") or ""),
             preferred_time=requested_hhmm,
         )
+        if fresh.get("error"):
+            return BotReply(
+                fresh.get("detail") or "No puedo validar este horario ahora. Volvé a iniciar la reserva desde el menú.",
+                keyboard=telegram_ui.with_footer([]),
+            )
         still_free = pick_exact_slot(fresh.get("available_slots", []), requested_hhmm)
         if not still_free:
             logger.info(
@@ -778,24 +878,36 @@ async def handle_booking_confirmation(nlu_result: Dict, context: Dict) -> str:
                 pending_data.get("date"),
                 requested_hhmm,
             )
-            fresh_pending = {
-                **pending_data,
-                "available_slots": fresh.get("available_slots", [])[:8],
-                "slot_page": 0,
-            }
-            await conversation_manager.update_context(
+            fresh_slots = fresh.get("available_slots", [])[:8]
+            if fresh_slots:
+                fresh_pending = {
+                    **pending_data,
+                    "available_slots": fresh_slots,
+                    "slot_page": 0,
+                    "selected_slot": None,
+                }
+                await conversation_manager.update_context(
+                    business_id,
+                    phone_number,
+                    {
+                        "current_intent": "book_appointment",
+                        "state": "awaiting_slot_selection",
+                        "pending_data": fresh_pending,
+                    },
+                )
+                return render_slots_reply(
+                    fresh_pending,
+                    page=0,
+                    header="Ese horario ya no está disponible. Te comparto opciones actualizadas:",
+                )
+            return await _offer_alternative_dates(
                 business_id,
                 phone_number,
-                {
-                    "current_intent": "book_appointment",
-                    "state": "awaiting_slot_selection",
-                    "pending_data": fresh_pending,
-                },
-            )
-            return render_slots_reply(
-                fresh_pending,
-                page=0,
-                header="Ese horario ya no está disponible. Te comparto opciones actualizadas:",
+                int(service_id),
+                pending_data,
+                str(pending_data.get("date") or ""),
+                f"La franja del <b>{format_date_human_es(str(pending_data.get('date') or ''))}</b> "
+                "se agotó. Elige otra fecha disponible:",
             )
 
         appointment_data = {
@@ -807,28 +919,54 @@ async def handle_booking_confirmation(nlu_result: Dict, context: Dict) -> str:
             "created_via": "telegram",
         }
         appointment = await db_service.create_appointment(appointment_data)
+        if isinstance(appointment, dict) and appointment.get("error") == "travel_configuration_required":
+            await conversation_manager.clear_pending_data(business_id, phone_number)
+            return telegram_ui.main_menu_reply(
+                appointment.get("detail") or "Las reservas en este negocio estarán disponibles cuando se configure el tiempo de traslado.",
+                context.get("customer_name") or "",
+            )
         if isinstance(appointment, dict) and appointment.get("error") == "slot_conflict":
             fresh2 = await db_service.get_availability(
                 business_id=business_id,
                 service_id=service_id,
                 date=str(pending_data.get("date") or ""),
             )
+            if fresh2.get("error"):
+                return BotReply(
+                    fresh2.get("detail") or "No puedo validar otros horarios ahora. Volvé a iniciar la reserva desde el menú.",
+                    keyboard=telegram_ui.with_footer([]),
+                )
             fresh_slots = fresh2.get("available_slots", [])[:8]
-            conflict_pending = {**pending_data, "available_slots": fresh_slots, "slot_page": 0}
-            await conversation_manager.update_context(
+            if fresh_slots:
+                conflict_pending = {**pending_data, "available_slots": fresh_slots, "selected_slot": None, "slot_page": 0}
+                await conversation_manager.update_context(
+                    business_id,
+                    phone_number,
+                    {
+                        "current_intent": "book_appointment",
+                        "state": "awaiting_slot_selection",
+                        "pending_data": conflict_pending,
+                    },
+                )
+                return render_slots_reply(
+                    conflict_pending,
+                    page=0,
+                    header="Ese horario acaba de reservarse. Elige una de estas opciones actualizadas:",
+                )
+            return await _offer_alternative_dates(
                 business_id,
                 phone_number,
-                {
-                    "current_intent": "book_appointment",
-                    "state": "awaiting_slot_selection",
-                    "pending_data": conflict_pending,
-                },
+                int(service_id),
+                pending_data,
+                str(pending_data.get("date") or ""),
+                "Ese horario acaba de reservarse y la franja está agotada. Elige otra fecha disponible:",
             )
-            return render_slots_reply(
-                conflict_pending,
-                page=0,
-                header="Ese horario acaba de ser reservado por otra persona. "
-                "Te muestro las opciones actualizadas:",
+        if isinstance(appointment, dict) and appointment.get("error"):
+            logger.error("booking_create_rejected business=%s reason=%s", business_id, appointment.get("error"))
+            await conversation_manager.clear_pending_data(business_id, phone_number)
+            return telegram_ui.main_menu_reply(
+                "No pude confirmar esa cita. Vuelve a iniciar la reserva para revisar la disponibilidad.",
+                context.get("customer_name") or "",
             )
         logger.info(
             "booking_confirmed business=%s user=%s customer=%s service=%s appointment=%s slot=%s",
@@ -841,6 +979,11 @@ async def handle_booking_confirmation(nlu_result: Dict, context: Dict) -> str:
         )
         await conversation_manager.clear_pending_data(business_id, phone_number)
 
+        confirmation = appointment
+        if "location_address_snapshot" not in confirmation:
+            confirmation = await db_service.get_appointment_confirmation(
+                int(appointment["id"]), business_id
+            ) or confirmation
         business = await db_service.get_business(business_id)
         customer_name = context.get("customer_name") or ""
         await conversation_manager.mark_main_menu(business_id, phone_number)
@@ -850,8 +993,10 @@ async def handle_booking_confirmation(nlu_result: Dict, context: Dict) -> str:
             f"📅 {format_date_human_es(pending_data.get('date') or '')}\n"
             f"⏰ {selected_slot.get('start_time')}\n"
             f"📋 {pending_data.get('service', 'servicio')}\n"
-            f"📍 {business.get('name', '')}\n"
-            f"    {business.get('address', '')}",
+            f"{appointment_location_lines(
+                confirmation.get('business_name') or business.get('name'),
+                confirmation.get('location_address_snapshot') if 'location_address_snapshot' in confirmation else business.get('address'),
+            )}",
             customer_name,
         )
     except Exception:

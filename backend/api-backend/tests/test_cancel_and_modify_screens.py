@@ -2,6 +2,7 @@
 Pantallas de cancelar/modificar con citas reales como botones + confirmaciones con teclado.
 """
 from importlib import import_module
+from datetime import date
 
 import pytest
 
@@ -24,6 +25,8 @@ def _appt(appt_id=11, date_str="2026-09-05T09:00:00+00:00", service="Corte"):
         "time": "9:00 AM",
         "start_at": date_str,
         "status": "C",
+        "business_name": "Clínica Centro",
+        "location_address_snapshot": "Av. Central 12",
     }
 
 
@@ -134,6 +137,8 @@ async def test_cancel_confirmation_yes_returns_main_menu_keyboard(monkeypatch):
     )
 
     assert "cancelada exitosamente" in reply
+    assert "Clínica Centro" in reply
+    assert "Av. Central 12" in reply
     assert captured["cancelled"] == 11
     assert reply.keyboard == telegram_ui.main_menu_keyboard()
 
@@ -184,7 +189,11 @@ async def test_modify_single_appointment_asks_new_date_with_day_buttons(monkeypa
     async def fake_update(_b, _k, payload):
         captured["update"] = payload
 
+    async def fake_today(_business_id):
+        return date(2026, 9, 1)
+
     monkeypatch.setattr(modify_handler.db_service, "get_customer_appointments", fake_get)
+    monkeypatch.setattr(modify_handler.db_service, "get_business_today", fake_today)
     monkeypatch.setattr(modify_handler.db_service, "get_available_days_in_range", fake_days)
     monkeypatch.setattr(modify_handler.conversation_manager, "update_context", fake_update)
 
@@ -292,6 +301,51 @@ async def test_modify_success_returns_main_menu_keyboard(monkeypatch):
     reply = await modify_handler.handle_modify_appointment(nlu, context)
 
     assert "se reagendó" in reply
+    assert "Clínica Centro" in reply
+    assert "Av. Central 12" in reply
     assert captured["updated"][0] == 11
     assert reply.keyboard == telegram_ui.main_menu_keyboard()
     assert captured.get("marked") is True
+
+
+@pytest.mark.asyncio
+async def test_modify_conflict_returns_refreshed_alternatives(monkeypatch):
+    captured = {}
+
+    async def fake_get_appointments(*_args, **_kwargs):
+        return [_appt()]
+
+    async def fake_get_availability(**_kwargs):
+        return {"available_slots": [_slot_11()]}
+
+    async def fake_update_appt(*_args, **_kwargs):
+        return {"error": "slot_conflict"}
+
+    async def fake_update_context(_business_id, _phone, payload):
+        captured.update(payload)
+
+    monkeypatch.setattr(modify_handler.db_service, "get_customer_appointments", fake_get_appointments)
+    monkeypatch.setattr(modify_handler.db_service, "get_availability", fake_get_availability)
+    monkeypatch.setattr(modify_handler.db_service, "update_appointment", fake_update_appt)
+    monkeypatch.setattr(modify_handler.conversation_manager, "update_context", fake_update_context)
+
+    context = _ctx(
+        state="awaiting_slot_selection_modify",
+        current_intent="modify_appointment",
+        pending_data={
+            "selected_appointment_id": 11,
+            "service_id": 1,
+            "service_name": "Corte",
+            "new_date": "2026-09-08",
+            "available_slots": [_slot_11()],
+            "slot_page": 0,
+        },
+    )
+    reply = await modify_handler.handle_modify_appointment(
+        {"_raw_user_text": "11:00 AM", "entities": {"time": "11:00 AM"}},
+        context,
+    )
+
+    assert "acaba de ocuparse" in reply.lower()
+    assert captured.get("state") == "awaiting_slot_selection_modify"
+    assert captured.get("pending_data", {}).get("available_slots") == [_slot_11()]

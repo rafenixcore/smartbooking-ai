@@ -3,12 +3,13 @@ import { Calendar as BigCalendar, dateFnsLocalizer, View } from 'react-big-calen
 import { format, parse, startOfWeek, getDay } from 'date-fns';
 import { es } from 'date-fns/locale';
 import 'react-big-calendar/lib/css/react-big-calendar.css';
-import { Plus, CalendarClock } from 'lucide-react';
+import { Plus, CalendarClock, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Modal, Select, Input, Badge, Card, CardContent, EmptyState } from '@/components/ui';
 import { appointmentsAPI, customersAPI, servicesAPI, scheduleAPI } from '@/services/api';
 import { Appointment, AppointmentFormData, Customer, Service, CalendarEvent, ScheduleRule } from '@/types';
-import { formatCurrency, formatPhone } from '@/utils/formatters';
+import { formatCurrency, formatPhone, formatDateInZone, formatTimeInZone, localInputInZone } from '@/utils/formatters';
+import { dateInBusinessZone, localDateTimeToUtcIso } from '@/utils/businessTime';
 
 const locales = {
   es: es,
@@ -32,6 +33,11 @@ export function Calendar() {
   const [scheduleRules, setScheduleRules] = useState<ScheduleRule[]>([]);
   const [view, setView] = useState<View>('month');
   const [date, setDate] = useState(new Date());
+  const [dateRange, setDateRange] = useState<{ from: string; to: string } | null>(null)
+  const [appointmentTotal, setAppointmentTotal] = useState(0)
+  const [appointmentOffset, setAppointmentOffset] = useState(0)
+  const [customerTotal, setCustomerTotal] = useState(0)
+  const [customerSearch, setCustomerSearch] = useState('')
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedEvent, setSelectedEvent] = useState<Appointment | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -41,61 +47,96 @@ export function Calendar() {
     customer_id: '',
     service_id: '',
     scheduled_at: '',
-    notes: '',
   });
 
   const hasActiveServices = services.length > 0;
-  const hasCustomers = customers.length > 0;
+  const hasCustomers = customerTotal > 0;
   const hasAvailableSchedule = scheduleRules.some((rule) => rule.is_available);
   const canCreateAppointment = hasActiveServices && hasCustomers && hasAvailableSchedule;
 
   useEffect(() => {
     if (currentBusiness) {
-      loadData();
+      const today = dateInBusinessZone(new Date(), currentBusiness.timezone || 'America/Santo_Domingo');
+      setDate(new Date(`${today}T12:00:00`));
+      setDateRange(null)
+      void loadSupportingData()
     }
-  }, [currentBusiness]);
+  }, [currentBusiness?.id]);
 
-  const loadData = async () => {
+  useEffect(() => {
+    if (!isModalOpen || !currentBusiness) return
+    const timeout = window.setTimeout(() => { void loadCustomerOptions(customerSearch) }, 250)
+    return () => window.clearTimeout(timeout)
+  }, [isModalOpen, currentBusiness?.id, customerSearch])
+
+  const loadAppointments = async (offset = 0) => {
     if (!currentBusiness) return;
     try {
-      setIsLoading(true);
-      const [appointmentsResponse, customersResponse, servicesResponse, schedulesResponse] = await Promise.allSettled([
-        appointmentsAPI.list(currentBusiness.id),
-        customersAPI.list(currentBusiness.id),
-        servicesAPI.list(currentBusiness.id),
-        scheduleAPI.list(currentBusiness.id),
-      ]);
-
-      if (appointmentsResponse.status === 'fulfilled') {
-        setAppointments(appointmentsResponse.value || []);
-      }
-
-      if (customersResponse.status === 'fulfilled') {
-        const data = customersResponse.value;
-        // Handle paginated or list response
-        const customerList = Array.isArray(data) ? data : (data as any).results || [];
-        setCustomers(customerList);
-      }
-
-      if (servicesResponse.status === 'fulfilled') {
-        setServices((servicesResponse.value || []).filter(s => s.is_active));
-      }
-
-      if (schedulesResponse.status === 'fulfilled') {
-        setScheduleRules(schedulesResponse.value || []);
-      }
+      setIsLoading(true)
+      const page = await appointmentsAPI.listPage(
+        currentBusiness.id,
+        dateRange?.from,
+        dateRange?.to,
+        undefined,
+        offset,
+        100,
+      )
+      setAppointments(page.results)
+      setAppointmentTotal(page.count)
+      setAppointmentOffset(page.offset || offset)
     } catch (error) {
-      console.error('Error loading data:', error);
+      console.error('Error loading calendar appointments:', error)
     } finally {
-      setIsLoading(false);
+      setIsLoading(false)
     }
   };
+
+  async function loadSupportingData() {
+    if (!currentBusiness) return
+    const [customersResponse, servicesResponse, schedulesResponse] = await Promise.allSettled([
+      customersAPI.list(currentBusiness.id, 0, 50, undefined, true),
+      servicesAPI.list(currentBusiness.id),
+      scheduleAPI.list(currentBusiness.id),
+    ])
+    if (customersResponse.status === 'fulfilled') {
+      setCustomers(customersResponse.value.results.filter((customer) => customer.is_active !== false))
+      setCustomerTotal(customersResponse.value.count)
+    }
+    if (servicesResponse.status === 'fulfilled') setServices(servicesResponse.value.filter((service) => service.is_active && service.buffer_configured !== false))
+    if (schedulesResponse.status === 'fulfilled') setScheduleRules(schedulesResponse.value)
+  }
+
+  async function loadCustomerOptions(query = '') {
+    if (!currentBusiness) return
+    try {
+      const page = await customersAPI.list(currentBusiness.id, 0, 50, query.trim() || undefined, true)
+      setCustomers(page.results)
+    } catch (error) {
+      console.error('Error loading customer options:', error)
+    }
+  }
+
+  const loadData = () => loadAppointments(appointmentOffset)
+
+  const handleRangeChange = (range: Date[] | { start: Date; end: Date }) => {
+    if (!currentBusiness) return
+    const dates = Array.isArray(range) ? range : [range.start, range.end]
+    if (!dates.length) return
+    const localDates = dates.map((item) => dateInBusinessZone(item, currentBusiness.timezone || 'America/Santo_Domingo')).sort()
+    setDateRange({ from: localDates[0], to: localDates[localDates.length - 1] })
+    setAppointmentOffset(0)
+  }
+
+  useEffect(() => {
+    if (currentBusiness && dateRange) void loadAppointments(0)
+  }, [currentBusiness?.id, dateRange?.from, dateRange?.to])
 
   const events: CalendarEvent[] = useMemo(() => {
     if (!appointments) return [];
     return appointments.map((apt) => {
       // Validate dates
-      const startDate = new Date(apt.scheduled_at);
+      const localValue = localInputInZone(apt.scheduled_at, currentBusiness?.timezone || 'America/Santo_Domingo');
+      const startDate = new Date(`${localValue}:00`);
       const duration = apt.service?.duration_minutes || 30;
       const endDate = new Date(startDate.getTime() + duration * 60000);
 
@@ -107,7 +148,7 @@ export function Calendar() {
         resource: apt,
       };
     });
-  }, [appointments]);
+  }, [appointments, currentBusiness?.timezone]);
 
   const handleSelectSlot = ({ start }: { start: Date; end: Date }) => {
     if (!canCreateAppointment) {
@@ -126,7 +167,6 @@ export function Calendar() {
       customer_id: '',
       service_id: '',
       scheduled_at: format(start, "yyyy-MM-dd'T'HH:mm"),
-      notes: '',
     });
     setIsModalOpen(true);
   };
@@ -180,13 +220,18 @@ export function Calendar() {
 
     try {
       if (!currentBusiness) return;
-      await appointmentsAPI.create({ ...formData, business: currentBusiness.id });
+      const scheduled_at = localDateTimeToUtcIso(
+        formData.scheduled_at,
+        currentBusiness.timezone || 'America/Santo_Domingo',
+      );
+      await appointmentsAPI.create({ ...formData, scheduled_at, business: currentBusiness.id });
       await loadData();
-      toast.success('Cita creada correctamente');
+      toast.success('Cita creada; comunícate manualmente con el cliente para confirmarla.');
       handleCloseModal();
     } catch (error) {
       console.error('Error creating appointment:', error);
-      toast.error('Error al crear la cita');
+      const detail = (error as any)?.response?.data?.detail
+      toast.error(typeof detail === 'string' ? detail : detail?.message || 'Error al crear la cita');
     } finally {
       setIsLoading(false);
     }
@@ -199,11 +244,25 @@ export function Calendar() {
     try {
       await appointmentsAPI.cancel(selectedEvent.id, undefined, currentBusiness.id);
       await loadData();
-      toast.success('Cita cancelada correctamente');
+      toast.success('Cita cancelada; el sistema no avisó al cliente. Contáctalo manualmente.');
       handleCloseModal();
     } catch (error) {
       console.error('Error canceling appointment:', error);
       toast.error('Error al cancelar la cita');
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!selectedEvent || !currentBusiness) return;
+    if (!confirm('La cita volverá a ocupar su horario. ¿Quieres restaurarla como pendiente?')) return;
+    try {
+      await appointmentsAPI.update(selectedEvent.id, { status: 'pending' }, currentBusiness.id);
+      await loadData();
+      toast.success('Cita restaurada como pendiente; el sistema no avisó al cliente. Contáctalo manualmente.');
+      handleCloseModal();
+    } catch (error) {
+      console.error('Error restoring appointment:', error);
+      toast.error('No se pudo restaurar: revisa horario, preparación y posibles conflictos');
     }
   };
 
@@ -317,6 +376,7 @@ export function Calendar() {
                 onView={setView}
                 date={date}
                 onNavigate={setDate}
+                onRangeChange={handleRangeChange}
                 onSelectSlot={handleSelectSlot}
                 onSelectEvent={handleSelectEvent}
                 eventPropGetter={eventStyleGetter}
@@ -336,6 +396,15 @@ export function Calendar() {
                   noEventsInRange: 'Sin citas',
                 }}
               />
+            </div>
+          )}
+          {appointmentTotal > 100 && (
+            <div className="mt-4 flex items-center justify-between text-sm">
+              <span>{appointmentOffset + 1}–{Math.min(appointmentOffset + appointments.length, appointmentTotal)} citas del rango · {appointmentTotal} total</span>
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" disabled={appointmentOffset === 0 || isLoading} onClick={() => void loadAppointments(Math.max(0, appointmentOffset - 100))}>Anterior</Button>
+                <Button size="sm" variant="outline" disabled={appointmentOffset + appointments.length >= appointmentTotal || isLoading} onClick={() => void loadAppointments(appointmentOffset + 100)}>Siguiente</Button>
+              </div>
             </div>
           )}
         </CardContent>
@@ -366,19 +435,13 @@ export function Calendar() {
             <div>
               <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Fecha y Hora</label>
               <p className="font-medium">
-                {format(new Date(selectedEvent.scheduled_at), 'PPPPp', { locale: es })}
+                {formatDateInZone(selectedEvent.scheduled_at, 'PP', currentBusiness?.timezone)} a las {formatTimeInZone(selectedEvent.scheduled_at, currentBusiness?.timezone)}
               </p>
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Estado</label>
               <div className="mt-1">{getStatusBadge(selectedEvent.status)}</div>
             </div>
-            {selectedEvent.notes && (
-              <div>
-                <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Notas</label>
-                <p className="text-sm border-l-2 border-primary/20 pl-3 py-1 italic">{selectedEvent.notes}</p>
-              </div>
-            )}
             <div className="flex justify-end gap-3 pt-6 border-t border-border/50">
               <Button variant="outline" onClick={handleCloseModal}>
                 Cerrar
@@ -388,11 +451,23 @@ export function Calendar() {
                   Cancelar Cita
                 </Button>
               )}
+              {(selectedEvent.status === 'cancelled' || selectedEvent.status === 'completed') &&
+                new Date(selectedEvent.scheduled_at) > new Date() && (
+                  <Button variant="outline" onClick={handleRestore}>
+                    <RotateCcw className="mr-2 h-4 w-4" /> Restaurar cita
+                  </Button>
+                )}
             </div>
           </div>
         ) : (
           // Create new appointment
           <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            label="Buscar cliente"
+            placeholder="Nombre o teléfono"
+            value={customerSearch}
+            onChange={(event) => setCustomerSearch(event.target.value)}
+          />
             <Select
               label="Cliente"
               value={formData.customer_id}
@@ -463,17 +538,6 @@ export function Calendar() {
               onChange={(e) => setFormData({ ...formData, scheduled_at: e.target.value })}
               required
             />
-            <div>
-              <label className="block text-sm font-medium mb-1.5">
-                Notas (opcional)
-              </label>
-              <textarea
-                value={formData.notes}
-                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-                className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                placeholder="Notas adicionales..."
-              />
-            </div>
             <div className="flex justify-end gap-3 pt-6 border-t border-border/50">
               <Button type="button" variant="outline" onClick={handleCloseModal}>
                 Cancelar

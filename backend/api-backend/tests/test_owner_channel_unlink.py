@@ -263,7 +263,8 @@ async def test_activate_with_fresh_token_still_works(session_factory):
 
 
 @pytest.mark.asyncio
-async def test_unlink_owner_telegram_endpoint_deactivates_binding(session_factory):
+async def test_unlink_owner_telegram_endpoint_deactivates_binding(session_factory, monkeypatch):
+    monkeypatch.setattr(businesses_api.config, "TELEGRAM_ENABLED", True)
     await _seed_business_and_binding(session_factory, token="endpoint_tok")
 
     result = await businesses_api.unlink_owner_telegram(
@@ -280,7 +281,8 @@ async def test_unlink_owner_telegram_endpoint_deactivates_binding(session_factor
 
 
 @pytest.mark.asyncio
-async def test_unlink_owner_telegram_endpoint_404_for_unowned_business(session_factory):
+async def test_unlink_owner_telegram_endpoint_404_for_unowned_business(session_factory, monkeypatch):
+    monkeypatch.setattr(businesses_api.config, "TELEGRAM_ENABLED", True)
     await _seed_business_and_binding(
         session_factory,
         business_id=1,
@@ -299,7 +301,8 @@ async def test_unlink_owner_telegram_endpoint_404_for_unowned_business(session_f
 
 
 @pytest.mark.asyncio
-async def test_unlink_customer_telegram_bindings_endpoint_returns_count(session_factory):
+async def test_unlink_customer_telegram_bindings_endpoint_returns_count(session_factory, monkeypatch):
+    monkeypatch.setattr(businesses_api.config, "TELEGRAM_ENABLED", True)
     async with session_factory() as db:
         db.add(
             Business(
@@ -334,7 +337,8 @@ async def test_unlink_customer_telegram_bindings_endpoint_returns_count(session_
 
 
 @pytest.mark.asyncio
-async def test_unlink_customer_telegram_bindings_endpoint_404_for_unowned_business(session_factory):
+async def test_unlink_customer_telegram_bindings_endpoint_404_for_unowned_business(session_factory, monkeypatch):
+    monkeypatch.setattr(businesses_api.config, "TELEGRAM_ENABLED", True)
     async with session_factory() as db:
         db.add(
             Business(

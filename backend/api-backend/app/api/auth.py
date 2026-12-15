@@ -27,6 +27,7 @@ from app.schemas import (
     VerifyEmailBody,
 )
 from app.services.email_service import send_verification_email
+from app.services.owner_login_limits import check_login_limit, record_failed_login
 from app.services.rate_limit_async import allow_resend_verification
 from app.services.refresh_token_service import (
     consume_and_rotate_refresh,
@@ -73,17 +74,27 @@ async def preview_owner_invitation(
 
 @router.post("/token", response_model=Token)
 async def login_for_access_token(
+    request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: AsyncSession = Depends(get_db),
 ):
+    email = form_data.username.strip()
+    client_ip = request.client.host if request.client else "unknown"
+    attempt_hashes = await check_login_limit(db, client_ip, email)
+    if attempt_hashes is None:
+        await db.rollback()
+        raise HTTPException(status_code=429, detail="Demasiados intentos. Intenta más tarde.")
+
     # El lock serializa login y reset: una contraseña anterior no puede emitir
     # un refresh después de que se haya confirmado una nueva contraseña.
     result = await db.execute(
-        select(Owner).filter(Owner.email == form_data.username).with_for_update()
+        select(Owner).filter(Owner.email == email).with_for_update()
     )
     owner = result.scalars().first()
 
     if not owner or not owner.is_active or not verify_password(form_data.password, owner.hashed_password):
+        record_failed_login(db, attempt_hashes)
+        await db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",

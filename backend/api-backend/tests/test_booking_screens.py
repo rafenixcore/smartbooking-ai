@@ -29,11 +29,14 @@ def _slot(hour=9, minute=0):
 
 def test_confirmation_screen_has_buttons_and_footer():
     reply = booking_handler._build_confirmation_text(
-        "Ana", "Corte", "2026-08-28", _slot(hour=9)
+        "Ana", "Servicio inicial", "2026-08-28", _slot(hour=9),
+        business_name="Clínica Centro", location_address="Av. Central 12",
     )
 
     assert isinstance(reply, BotReply)
     assert "¿Confirmo esta cita?" in reply
+    assert "Clínica Centro" in reply
+    assert "Av. Central 12" in reply
     assert [b["callback_data"] for b in reply.keyboard[0]] == ["confirm_yes", "confirm_no"]
     assert [b["callback_data"] for b in reply.keyboard[-1]] == ["nav_back", "nav_menu", "nav_exit"]
 
@@ -43,7 +46,7 @@ async def test_booking_slots_screen_uses_time_grid(monkeypatch):
     captured = {}
 
     async def fake_services(_bid):
-        return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+        return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
     async def fake_availability(**_kwargs):
         return {"available_slots": [_slot(hour=9), _slot(hour=9, minute=15), _slot(hour=9, minute=30)]}
@@ -61,7 +64,7 @@ async def test_booking_slots_screen_uses_time_grid(monkeypatch):
         "phone_number": "tg:1",
         "customer_id": 1,
         "customer_name": "Ana",
-        "pending_data": {"date": "2026-08-28", "service": "Corte", "service_id": 1},
+        "pending_data": {"date": "2026-08-28", "service": "Servicio inicial", "service_id": 1},
     }
     reply = await booking_handler.handle_book_appointment(nlu, context)
 
@@ -79,11 +82,75 @@ async def test_booking_slots_screen_uses_time_grid(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_booking_explains_when_business_schedule_is_not_configured(monkeypatch):
+    async def fake_services(_bid):
+        return [{"id": 1, "name": "Consulta", "price": 10, "duration_minutes": 30}]
+
+    async def fake_availability(**_kwargs):
+        return {
+            "available_slots": [],
+            "error": "schedule_not_configured",
+            "detail": "El negocio no configuró un horario semanal para el día seleccionado.",
+        }
+
+    async def fake_clear(*_args):
+        return None
+
+    monkeypatch.setattr(booking_handler.db_service, "get_business_services", fake_services)
+    monkeypatch.setattr(booking_handler.db_service, "get_availability", fake_availability)
+    monkeypatch.setattr(booking_handler.conversation_manager, "clear_pending_data", fake_clear)
+
+    reply = await booking_handler.handle_book_appointment(
+        {"_raw_user_text": "", "entities": {}, "missing": []},
+        {
+            "business_id": 1,
+            "phone_number": "tg:1",
+            "customer_id": 1,
+            "customer_name": "Ana",
+            "pending_data": {"date": "2026-08-28", "service": "Consulta", "service_id": 1},
+        },
+    )
+
+    assert isinstance(reply, BotReply)
+    assert "no configuró un horario para ese día" in reply
+    assert "contacta directamente" in reply
+
+
+@pytest.mark.asyncio
+async def test_booking_does_not_pick_first_duplicate_customer_record(monkeypatch):
+    async def ambiguous_customer(*_args):
+        raise booking_handler.db_service.DuplicateCustomerMatchError([
+            {"id": 4, "name": "María", "phone_number": "18095550101"},
+            {"id": 9, "name": "Maria P.", "phone_number": "+1 809 555 0101"},
+        ])
+
+    async def should_not_create(*_args, **_kwargs):
+        raise AssertionError("No se debe crear ni elegir una ficha arbitrariamente")
+
+    monkeypatch.setattr(booking_handler.db_service, "get_customer_by_channel", ambiguous_customer)
+    monkeypatch.setattr(booking_handler.db_service, "find_or_create_customer", should_not_create)
+
+    reply = await booking_handler.handle_book_appointment(
+        {"_raw_user_text": "", "entities": {}, "missing": []},
+        {
+            "business_id": 1,
+            "phone_number": "18095550101",
+            "customer_id": None,
+            "customer_name": "Ana",
+            "pending_data": {},
+        },
+    )
+
+    assert isinstance(reply, BotReply)
+    assert "revisar fichas duplicadas" in reply
+
+
+@pytest.mark.asyncio
 async def test_suggested_days_screen_has_day_buttons_and_footer(monkeypatch):
     captured = {}
 
     async def fake_services(_bid):
-        return [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+        return [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
 
     async def fake_availability(**_kwargs):
         return {"available_slots": []}
@@ -105,7 +172,7 @@ async def test_suggested_days_screen_has_day_buttons_and_footer(monkeypatch):
         "phone_number": "tg:1",
         "customer_id": 1,
         "customer_name": "Ana",
-        "pending_data": {"date": "2026-08-28", "service": "Corte"},
+        "pending_data": {"date": "2026-08-28", "service": "Servicio inicial"},
     }
     reply = await booking_handler.handle_book_appointment(nlu, context)
 
@@ -121,7 +188,7 @@ async def test_service_question_screen_has_service_buttons_and_footer(monkeypatc
 
     async def fake_services(_bid):
         return [
-            {"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30},
+            {"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30},
             {"id": 2, "name": "Barba", "price": 8, "duration_minutes": 15},
         ]
 
@@ -147,6 +214,42 @@ async def test_service_question_screen_has_service_buttons_and_footer(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_date_without_service_asks_service_before_querying_slots(monkeypatch):
+    captured = {}
+
+    async def fake_services(_bid):
+        return [
+            {"id": 1, "name": "Consulta", "price": 50, "duration_minutes": 30},
+            {"id": 2, "name": "Seguimiento", "price": 25, "duration_minutes": 15},
+        ]
+
+    async def forbidden_availability(**_kwargs):
+        raise AssertionError("Availability must not be offered before service selection")
+
+    async def fake_update(_bid, _key, payload):
+        captured.update(payload)
+
+    monkeypatch.setattr(booking_handler.db_service, "get_business_services", fake_services)
+    monkeypatch.setattr(booking_handler.db_service, "get_availability", forbidden_availability)
+    monkeypatch.setattr(booking_handler.conversation_manager, "update_context", fake_update)
+
+    reply = await booking_handler.handle_book_appointment(
+        {"_raw_user_text": "", "entities": {}, "missing": []},
+        {
+            "business_id": 1,
+            "phone_number": "tg:1",
+            "customer_id": 1,
+            "customer_name": "Ana",
+            "pending_data": {"date": "2026-08-29"},
+        },
+    )
+
+    assert "elegí" in reply.lower() or "servicio" in reply.lower()
+    assert captured["state"] == "awaiting_service"
+    assert reply.keyboard[0][0]["callback_data"] == "service_1"
+
+
+@pytest.mark.asyncio
 async def test_booking_confirmation_success_returns_main_menu_keyboard(monkeypatch):
     captured = {}
 
@@ -155,10 +258,14 @@ async def test_booking_confirmation_success_returns_main_menu_keyboard(monkeypat
 
     async def fake_create(appointment_data):
         captured["created"] = appointment_data
-        return {"id": 55}
+        return {
+            "id": 55,
+            "business_name": "Mi negocio",
+            "location_address_snapshot": "Calle 1",
+        }
 
     async def fake_business(_bid):
-        return {"name": "Barbería", "address": "Calle 1"}
+        return {"name": "Mi negocio", "address": "Calle 1"}
 
     async def fake_update(*_a, **_k):
         return None
@@ -183,7 +290,7 @@ async def test_booking_confirmation_success_returns_main_menu_keyboard(monkeypat
         "customer_name": "Ana",
         "pending_data": {
             "date": "2026-08-28",
-            "service": "Corte",
+            "service": "Servicio inicial",
             "service_id": 1,
             "selected_slot": _slot(hour=9),
         },
@@ -197,14 +304,14 @@ async def test_booking_confirmation_success_returns_main_menu_keyboard(monkeypat
 
 
 def test_resolve_service_choice_empty_text_returns_empty():
-    services = [{"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30}]
+    services = [{"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30}]
     assert booking_handler._resolve_service_choice(services, "") == ""
     assert booking_handler._resolve_service_choice(services, "   ") == ""
 
 
 def test_resolve_service_choice_still_matches_by_name_and_number():
     services = [
-        {"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30},
+        {"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30},
         {"id": 2, "name": "Barba", "price": 8, "duration_minutes": 15},
     ]
     assert booking_handler._resolve_service_choice(services, "barba") == "Barba"
@@ -218,7 +325,7 @@ async def test_booking_without_service_and_empty_text_asks_service(monkeypatch):
 
     async def fake_services(_bid):
         return [
-            {"id": 1, "name": "Corte", "price": 10, "duration_minutes": 30},
+            {"id": 1, "name": "Servicio inicial", "price": 10, "duration_minutes": 30},
             {"id": 2, "name": "Barba", "price": 8, "duration_minutes": 15},
         ]
 
@@ -263,7 +370,7 @@ async def test_booking_confirmation_logs_exception(monkeypatch):
         "phone_number": "tg:1",
         "customer_id": 1,
         "customer_name": "Ana",
-        "pending_data": {"date": "2026-08-28", "service": "Corte", "service_id": 1, "selected_slot": _slot(hour=9)},
+        "pending_data": {"date": "2026-08-28", "service": "Servicio inicial", "service_id": 1, "selected_slot": _slot(hour=9)},
     }
     reply = await booking_handler.handle_booking_confirmation(nlu, context)
 

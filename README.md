@@ -8,15 +8,15 @@
 
 **Licencia:** MIT
 
-**Sistema de agendamiento inteligente para negocios de citas** (barberías, salones de belleza, clínicas), con panel web administrativo y canales conversacionales por WhatsApp y Telegram.
+**Sistema de agendamiento para negocios que trabajan con citas**, con panel web administrativo y canal conversacional por WhatsApp. Telegram está temporalmente pausado y no se ofrece en la interfaz.
 
-> **Propuesta de valor:** Tus clientes agendan, cancelan y consultan citas escribiendo en WhatsApp o Telegram como si hablaran con un recepcionista. Sin apps que instalar. Sin fricción.
+> **Propuesta de valor:** Tus clientes agendan, cancelan y consultan citas escribiendo por WhatsApp como si hablaran con un recepcionista. Sin apps que instalar. Sin fricción.
 
 ---
 
 ## ✨ Features
 
-### 💬 Canales Conversacionales (WhatsApp + Telegram)
+### 💬 Canal Conversacional Activo (WhatsApp)
 - ✅ NLU híbrida con menú guiado determinístico + fallback con GPT-4o-mini
 - ✅ Comprensión de lenguaje natural en español (fechas, horas, servicios)
 - ✅ Flujos completos: agendar, cancelar, modificar, consultar citas
@@ -27,7 +27,7 @@
 - ✅ CRUD completo de servicios, clientes y citas
 - ✅ Calendario visual interactivo con skeleton loaders
 - ✅ Configuración de horarios semanales, excepciones y time blocks
-- ✅ Gestión multi-negocio por owner
+- ✅ Gestión del negocio del usuario: servicios, clientes, citas y horarios
 - ✅ Error Boundary global + Toast notifications
 
 ### 🤖 IA Conversacional
@@ -67,7 +67,7 @@
 C4Container
   title Contenedores de SmartBooking AI
 
-  Person(client, "Cliente", "Agenda citas por WhatsApp/Telegram")
+  Person(client, "Cliente", "Agenda citas por WhatsApp")
   Person(owner, "Dueño", "Gestiona su negocio")
 
   System_Boundary(booking, "SmartBooking AI") {
@@ -80,21 +80,17 @@ C4Container
   }
 
   System_Ext(whatsapp, "WhatsApp Cloud API", "Meta")
-  System_Ext(telegram, "Telegram Bot API", "Mensajería")
   System_Ext(openai, "OpenAI API", "GPT-4o-mini para NLU")
   System_Ext(smtp, "SMTP Server", "Emails de verificación")
 
   Rel(client, whatsapp, "Envía mensajes", "HTTPS")
-  Rel(client, telegram, "Envía mensajes", "HTTPS")
   Rel(whatsapp, nginx, "Webhook", "HTTPS")
-  Rel(telegram, nginx, "Webhook", "HTTPS")
   Rel(nginx, api, "Proxy /api y /webhooks", "HTTP")
   Rel(nginx, web, "Serve SPA", "HTTP")
   Rel(api, orchestrator, "Process turn", "Llamada directa")
   Rel(orchestrator, openai, "NLU fallback", "HTTPS")
   Rel(api, db, "Queries", "SQL")
   Rel(api, whatsapp, "Envía respuestas", "HTTPS")
-  Rel(api, telegram, "Envía respuestas", "HTTPS")
   Rel(api, smtp, "Verificación email", "SMTP")
   Rel(scheduler, db, "Lee citas", "SQL")
   Rel(scheduler, whatsapp, "Recordatorios", "HTTPS")
@@ -102,6 +98,7 @@ C4Container
 ```
 
 **Estilo:** Modular Monolith con principios Clean Architecture y Conversational Engine con FSM híbrida. Documentado en la [constitución del proyecto](.specify/memory/constitution.md).
+La integración de Telegram y sus datos históricos se conservan, pero el canal está pausado y no forma parte del flujo activo.
 
 ---
 
@@ -117,7 +114,7 @@ C4Container
 | **Estilos** | TailwindCSS | — |
 | **IA / NLU** | OpenAI GPT-4o-mini | — |
 | **WhatsApp** | Meta Cloud API | — |
-| **Telegram** | Telegram Bot API | — |
+| **Telegram** | Pausado temporalmente | — |
 | **Testing** | pytest + Playwright | — |
 | **Infra local** | Docker Compose + Nginx + ngrok | — |
 
@@ -138,13 +135,14 @@ cd appoinment-ai
 
 # 2. Configurar
 cp .env.example .env
-# Editar: DATABASE_URL, META_WABA_TOKEN, TELEGRAM_BOT_TOKEN, OPENAI_API_KEY
+# Editar: DATABASE_URL, META_WABA_TOKEN, META_APP_SECRET, META_VERIFY_TOKEN, OPENAI_API_KEY
+# TELEGRAM_ENABLED permanece false en esta fase
 
 # 3. Levantar stack completo
 docker compose up --build
 
 # 4. Opcional: exponer webhooks para desarrollo
-./scripts/dev-ngrok-telegram.sh
+docker compose --profile ngrok up -d
 ```
 
 Accesos:
@@ -204,7 +202,7 @@ appoinment-ai/
 | GET | `/api/businesses/{id}/customers` | Clientes del negocio | JWT |
 | GET | `/api/schedule-rules` | Reglas de horario | JWT |
 | POST | `/webhooks/whatsapp` | Webhook WhatsApp | Signature |
-| POST | `/webhooks/telegram` | Webhook Telegram | Token |
+| POST | `/webhooks/telegram` | Canal pausado (HTTP 410 por defecto) | — |
 
 ---
 
@@ -227,7 +225,7 @@ appoinment-ai/
 - **Rate limiting** sliding-window en memoria (60 req/60s por IP)
 - **Idempotencia** de eventos de canales — evita citas duplicadas por retries
 - **Verificación de email** con token de 48 horas
-- **Webhook signatures** para WhatsApp (Meta) y para Telegram vía `X-Telegram-Bot-Api-Secret-Token` — esta última se activa definiendo `TELEGRAM_WEBHOOK_SECRET` y registrando el mismo valor con `setWebhook`; sin la variable el webhook sigue aceptando peticiones sin firmar
+- **Webhook signatures** para WhatsApp (Meta). Telegram está desactivado por defecto con `TELEGRAM_ENABLED=false`.
 - **Errores de webhook sin detalle**: la respuesta al cliente es genérica y el error real queda en el log
 
 ---

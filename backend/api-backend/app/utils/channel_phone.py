@@ -1,5 +1,7 @@
 """Identificadores de canal en el campo `phone_number` de cliente/contexto."""
 
+from sqlalchemy import case, func, literal_column
+
 
 def is_telegram_channel_phone(phone_number: str) -> bool:
     """True si el valor corresponde al prefijo usado para usuarios de Telegram."""
@@ -19,3 +21,16 @@ def normalize_channel_phone(phone_number) -> str:
     if not p or p.startswith("tg:"):
         return p
     return "".join(ch for ch in p if ch.isdigit())
+
+
+def normalized_channel_phone_sql(column):
+    """PostgreSQL expression matching the Python normalizer, including Telegram IDs."""
+    return case(
+        (column.like(literal_column("'tg:%'")), column),
+        else_=func.regexp_replace(
+            column,
+            literal_column("'[^0-9]'"),
+            literal_column("''"),
+            literal_column("'g'"),
+        ),
+    )

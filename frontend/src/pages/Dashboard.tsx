@@ -4,9 +4,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useBusinessStore } from '@/store/businessStore'
-import { dashboardAPI, appointmentsAPI, servicesAPI, scheduleAPI } from '@/services/api'
-import type { DashboardMetrics, Appointment, Service, ScheduleRule } from '@/types'
-import { formatCurrency, formatDate, formatTime } from '@/utils/formatters'
+import { dashboardAPI, appointmentsAPI, servicesAPI, scheduleAPI, businessAPI } from '@/services/api'
+import type { DashboardMetrics, Appointment, Service, ScheduleRule, BusinessReadiness } from '@/types'
+import { formatCurrency, formatDateInZone, formatTimeInZone } from '@/utils/formatters'
+import { dateInBusinessZone } from '@/utils/businessTime'
 import {
   Calendar,
   DollarSign,
@@ -29,6 +30,9 @@ export default function Dashboard() {
   const { currentBusiness } = useBusinessStore()
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null)
   const [todayAppointments, setTodayAppointments] = useState<Appointment[]>([])
+  const [todayAppointmentTotal, setTodayAppointmentTotal] = useState(0)
+  const [readiness, setReadiness] = useState<BusinessReadiness | null>(null)
+  const [readinessUnavailable, setReadinessUnavailable] = useState(false)
   const [services, setServices] = useState<Service[]>([])
   const [scheduleRules, setScheduleRules] = useState<ScheduleRule[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -43,24 +47,34 @@ export default function Dashboard() {
     if (!currentBusiness) return
 
     setIsLoading(true)
+    setReadiness(null)
+    setReadinessUnavailable(false)
     try {
-      const today = new Date().toISOString().split('T')[0]
+      const timezone = currentBusiness.timezone || 'America/Santo_Domingo'
+      const today = dateInBusinessZone(new Date(), timezone)
       const [
         metricsResult,
         appointmentsResult,
         servicesResult,
         scheduleResult,
+        readinessResult,
       ] = await Promise.allSettled([
         dashboardAPI.getMetrics(currentBusiness.id),
-        appointmentsAPI.list(currentBusiness.id, today, today),
+        appointmentsAPI.listPage(currentBusiness.id, today, today, undefined, 0, 50),
         servicesAPI.list(currentBusiness.id),
         scheduleAPI.list(currentBusiness.id),
+        businessAPI.readiness(currentBusiness.id),
       ])
 
       if (metricsResult.status === 'fulfilled') setMetrics(metricsResult.value)
-      if (appointmentsResult.status === 'fulfilled') setTodayAppointments(appointmentsResult.value)
+      if (appointmentsResult.status === 'fulfilled') {
+        setTodayAppointments(appointmentsResult.value.results)
+        setTodayAppointmentTotal(appointmentsResult.value.count)
+      }
       if (servicesResult.status === 'fulfilled') setServices(servicesResult.value)
       if (scheduleResult.status === 'fulfilled') setScheduleRules(scheduleResult.value)
+      if (readinessResult.status === 'fulfilled') setReadiness(readinessResult.value)
+      else setReadinessUnavailable(true)
     } catch (error) {
       console.error('Error loading dashboard:', error)
     } finally {
@@ -189,7 +203,7 @@ export default function Dashboard() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-foreground">Resumen</h1>
           <p className="text-muted-foreground mt-1">
-            {currentBusiness?.name} • {formatDate(new Date())}
+            {currentBusiness?.name} • {formatDateInZone(new Date(), 'PP', currentBusiness?.timezone || 'America/Santo_Domingo')}
           </p>
         </div>
         <div className="flex gap-3">
@@ -251,6 +265,33 @@ export default function Dashboard() {
         </Card>
       )}
 
+      {readinessUnavailable && !readiness && (
+        <Card><CardContent className="py-4 text-sm text-muted-foreground">No se pudo verificar la preparación de este negocio.</CardContent></Card>
+      )}
+      {readiness && (
+        <Card>
+          <CardHeader><CardTitle>Preparación de {currentBusiness?.name}</CardTitle></CardHeader>
+          <CardContent className="grid gap-6 md:grid-cols-2">
+            <section className="space-y-2" aria-label="Preparación de citas manuales">
+              <p className="font-medium">Citas manuales: {readiness.ready_for_manual_appointments ? 'listas' : 'pendientes'}</p>
+              {[
+                ['Negocio activo', readiness.business_active],
+                ['Perfil completo', readiness.profile_ready],
+                ['Servicios con preparación elegida', readiness.catalog_ready],
+                ['Horario semanal configurado', readiness.schedule_ready],
+                ['Traslado configurado si hay varias sedes', readiness.travel_ready],
+              ].map(([label, ready]) => <ReadinessItem key={label as string} label={label as string} ready={Boolean(ready)} />)}
+            </section>
+            <section className="space-y-2" aria-label="Preparación de citas por WhatsApp">
+              <p className="font-medium">Citas por WhatsApp: {readiness.ready_for_whatsapp_appointments ? 'listas' : 'pendientes'}</p>
+              <ReadinessItem label="Número de WhatsApp vinculado" ready={readiness.whatsapp_configured} />
+              <ReadinessItem label="Intercambio real de entrada y salida comprobado" ready={readiness.whatsapp_verified} />
+              {readiness.whatsapp_blockers.map((item) => <p key={item} className="text-xs text-muted-foreground">Pendiente: {item}</p>)}
+            </section>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Metrics Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
         {/* Appointments Today */}
@@ -285,7 +326,7 @@ export default function Dashboard() {
                 <div className="flex items-baseline gap-2">
                   <span className="text-3xl font-bold">{formatCurrency(metrics.today.revenue)}</span>
                 </div>
-                <p className="mt-1 text-xs text-muted-foreground">Según tarifas configuradas; no son pagos recibidos.</p>
+                <p className="mt-1 text-xs text-muted-foreground">Según términos guardados por cita; no son pagos recibidos. Lo histórico no comprobado se excluye.</p>
               </div>
               <div className="p-3 bg-green-500/10 rounded-xl">
                 <DollarSign className="w-5 h-5 text-green-600 dark:text-green-400" />
@@ -318,7 +359,7 @@ export default function Dashboard() {
             </div>
             <div className="mt-4 flex items-center text-sm text-muted-foreground">
               <CreditCard className="w-4 h-4 mr-1 text-muted-foreground" />
-              Valor de citas: {formatCurrency(metrics.week.revenue)} <span className="ml-1 text-xs">según tarifa*</span>
+              Valor con términos comprobados: {formatCurrency(metrics.week.revenue)}
             </div>
           </CardContent>
         </Card>
@@ -352,7 +393,7 @@ export default function Dashboard() {
           <CardHeader className="border-b border-border/40 bg-muted/40 backdrop-blur">
             <div className="flex items-center justify-between">
               <CardTitle>Agenda de Hoy</CardTitle>
-              <Badge variant="outline">{todayAppointments.length} Citas</Badge>
+              <Badge variant="outline">{todayAppointmentTotal} Citas</Badge>
             </div>
           </CardHeader>
           <CardContent className="p-0">
@@ -373,10 +414,10 @@ export default function Dashboard() {
                     <div className="flex items-center gap-4">
                       <div className="flex flex-col items-center justify-center w-14 h-14 rounded-lg bg-primary/5 border border-primary/10">
                         <span className="text-xs font-bold text-primary uppercase">
-                          {formatTime(appointment.scheduled_at).split(' ')[1]}
+                          {formatTimeInZone(appointment.scheduled_at, currentBusiness?.timezone).split(' ')[1]}
                         </span>
                         <span className="text-lg font-bold text-foreground">
-                          {formatTime(appointment.scheduled_at).split(' ')[0]}
+                          {formatTimeInZone(appointment.scheduled_at, currentBusiness?.timezone).split(' ')[0]}
                         </span>
                       </div>
                       <div>
@@ -399,6 +440,12 @@ export default function Dashboard() {
                     </div>
                   </div>
                 ))}
+                {todayAppointmentTotal > todayAppointments.length && (
+                  <div className="p-4 text-sm text-muted-foreground">
+                    Mostrando {todayAppointments.length} de {todayAppointmentTotal}.{' '}
+                    <Link className="text-primary underline" to="/appointments">Ver todas las citas</Link>
+                  </div>
+                )}
               </div>
             )}
           </CardContent>
@@ -446,6 +493,15 @@ export default function Dashboard() {
           </CardContent>
         </Card>
       </div>
+    </div>
+  )
+}
+
+function ReadinessItem({ label, ready }: { label: string; ready: boolean }) {
+  return (
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      {ready ? <CheckCircle2 className="h-4 w-4 text-green-600" aria-label="Completo" /> : <Circle className="h-4 w-4" aria-label="Pendiente" />}
+      <span>{label}</span>
     </div>
   )
 }

@@ -175,6 +175,25 @@ class ScheduleLogicTests(unittest.TestCase):
         self.assertNotIn("9:30 AM", starts)
         self.assertIn("9:40 AM", starts)
 
+    def test_15_minute_increment_offers_945_after_940_buffer_boundary(self):
+        open_ranges = [(
+            datetime(2026, 5, 30, 9, 0, tzinfo=timezone.utc),
+            datetime(2026, 5, 30, 11, 0, tzinfo=timezone.utc),
+        )]
+        blocked_ranges = [(
+            datetime(2026, 5, 30, 9, 0, tzinfo=timezone.utc),
+            datetime(2026, 5, 30, 9, 40, tzinfo=timezone.utc),
+        )]
+        slots = build_slots(
+            open_ranges=open_ranges,
+            blocked_ranges=blocked_ranges,
+            duration_minutes=30,
+            step_minutes=15,
+        )
+        starts = [slot["start_time"] for slot in slots]
+        self.assertNotIn("9:40 AM", starts)
+        self.assertIn("9:45 AM", starts)
+
 
 if __name__ == "__main__":
     unittest.main()

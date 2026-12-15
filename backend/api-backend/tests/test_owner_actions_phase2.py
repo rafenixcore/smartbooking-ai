@@ -134,6 +134,8 @@ async def test_cancel_flow_yes_calls_mutation(monkeypatch):
     )
     mock_cancel.assert_called_once()
     assert "cancelada" in response.lower()
+    assert "contáctalo" in response.lower()
+    assert "no se envió aviso" in response.lower()
 
 
 @pytest.mark.asyncio
@@ -253,6 +255,8 @@ async def test_reschedule_confirm_yes_calls_mutation(monkeypatch):
     )
     mock_reschedule.assert_called_once()
     assert "reagendada" in response.lower()
+    assert "contáctalo" in response.lower()
+    assert "no se envió aviso" in response.lower()
 
 
 @pytest.mark.asyncio

@@ -65,7 +65,9 @@ async def factory(test_database_url):
         await engine.dispose()
 
 
-async def _seed_delivered(factory, *, category="utility", country="DO"):
+async def _seed_delivered(
+    factory, *, category="utility", country="DO", business_category=None
+):
     nonce = uuid4().hex
     async with factory() as db, db.begin():
         owner = Owner(
@@ -79,6 +81,7 @@ async def _seed_delivered(factory, *, category="utility", country="DO"):
         business = Business(
             name=f"Costo {nonce}",
             phone_number=f"+1809{nonce[:11]}",
+            category=business_category,
             owner_id=owner.id,
             is_active=True,
         )
@@ -111,6 +114,22 @@ def _test_rate(*, version="test-v1", amount="0.015000"):
         effective_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
         effective_to=datetime(2027, 1, 1, tzinfo=timezone.utc),
     )
+
+
+@pytest.mark.asyncio
+async def test_message_cost_uses_meta_category_independently_from_business_category(factory):
+    business_id, wamid, event_id = await _seed_delivered(
+        factory, category="utility", business_category="legacy-sector"
+    )
+    async with factory() as db:
+        business = await db.get(Business, business_id)
+        event = await db.get(MessageEvent, event_id)
+        cost = await estimate_message_cost(db, business_id, wamid, rate=_test_rate())
+
+    assert business.category == "legacy-sector"
+    assert event.category == "utility"
+    assert cost.status == "estimated"
+    assert cost.amount == Decimal("0.015000")
 
 
 @pytest.mark.asyncio
