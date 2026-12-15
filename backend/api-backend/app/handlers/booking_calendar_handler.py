@@ -9,15 +9,11 @@ from app.core.response_builder import BotReply
 from app.services import db_service
 from app.services.conversation_manager import conversation_manager
 from app.utils import telegram_ui
-from app.utils.date_parse import (
-    DEFAULT_OPERATIONAL_TZ,
-    format_month_label,
-    format_week_label,
-)
+from app.utils.date_parse import format_month_label, format_week_label
 
 
-def _today() -> date:
-    return datetime.now(DEFAULT_OPERATIONAL_TZ).date()
+async def _today(business_id: int) -> date:
+    return await db_service.get_business_today(business_id)
 
 
 def _month_shift(base: date, offset: int) -> tuple[int, int]:
@@ -58,10 +54,13 @@ async def handle_booking_current_week(
     *,
     reset_stack: bool = False,
 ) -> str:
+    blocked_reason = await db_service.get_business_booking_block_reason(business_id)
+    if blocked_reason:
+        return BotReply(blocked_reason, keyboard=telegram_ui.with_footer([]))
     pending_data = dict(context.get("pending_data") or {})
     pending_data["service_id"] = service_id
 
-    start = _today()
+    start = await _today(business_id)
     end = start + timedelta(days=6 - start.weekday())
     days = await db_service.get_available_days_in_range(
         business_id=business_id,
@@ -71,7 +70,9 @@ async def handle_booking_current_week(
     )
     if not days:
         context_for_month = {**context, "pending_data": pending_data}
-        return await handle_booking_month(business_id, user_key, context_for_month)
+        return await handle_booking_month(
+            business_id, user_key, context_for_month, month_offset=0
+        )
 
     pending_data["calendar_days"] = days
     payload = {
@@ -96,7 +97,11 @@ async def handle_booking_month(
     context: Dict,
     *,
     months_ahead: int = 3,
+    month_offset: Optional[int] = None,
 ) -> str:
+    blocked_reason = await db_service.get_business_booking_block_reason(business_id)
+    if blocked_reason:
+        return BotReply(blocked_reason, keyboard=telegram_ui.with_footer([]))
     pending_data = dict(context.get("pending_data") or {})
     service_id = int(pending_data.get("service_id") or 0)
     if not service_id:
@@ -114,9 +119,13 @@ async def handle_booking_month(
             keyboard=telegram_ui.with_footer([]),
         )
 
-    base = _today()
+    base = await _today(business_id)
+    if month_offset is None:
+        stored_offset = pending_data.get("calendar_month_offset")
+        month_offset = int(stored_offset) if stored_offset is not None else 1
+    month_offset = max(0, month_offset)
     months: List[Dict] = []
-    for offset in range(1, months_ahead + 1):
+    for offset in range(month_offset, month_offset + months_ahead):
         year, month = _month_shift(base, offset)
         start, end = _month_bounds(year, month)
         days = await db_service.get_available_days_in_range(
@@ -136,6 +145,7 @@ async def handle_booking_month(
             )
 
     pending_data["calendar_months"] = months
+    pending_data["calendar_month_offset"] = month_offset
     await conversation_manager.update_context(
         business_id,
         user_key,
@@ -146,26 +156,13 @@ async def handle_booking_month(
         },
     )
 
-    if not months:
-        await conversation_manager.update_context(
-            business_id,
-            user_key,
-            {
-                "current_intent": None,
-                "state": "idle",
-                "pending_data": {},
-                "state_stack": [],
-            },
-        )
-        await conversation_manager.mark_main_menu(business_id, user_key)
-        return telegram_ui.main_menu_reply(
-            "No encontré disponibilidad en los próximos 3 meses.",
-            context.get("customer_name") or "",
-        )
-
+    buttons = telegram_ui.month_buttons(months)
+    buttons.append([{"text": "➡️ Siguientes meses", "callback_data": "month_next"}])
+    if month_offset > 0:
+        buttons.append([{"text": "⬅️ Meses anteriores", "callback_data": "month_previous"}])
     return BotReply(
-        "¿En qué mes querés agendar?",
-        keyboard=telegram_ui.with_footer(telegram_ui.month_buttons(months)),
+        "¿En qué mes querés agendar?" if months else "No encontré horarios en estos meses. Puedes seguir buscando.",
+        keyboard=telegram_ui.with_footer(buttons),
     )
 
 

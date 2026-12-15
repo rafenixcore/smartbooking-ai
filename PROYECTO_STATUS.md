@@ -1,9 +1,11 @@
 # 📊 SmartBooking AI - Estado del Proyecto (Versión Simplificada)
 
+> **Nota:** este archivo es una fotografía histórica fechada el 7 de abril de 2026. Algunas cifras y capacidades descritas pueden estar desactualizadas; para el estado vigente, consultar `specs/000-project-baseline/` y verificar el código.
+
 ## 🎯 Resumen Ejecutivo
 
-**Proyecto:** SmartBooking AI - Sistema de agendamiento inteligente multi-canal (WhatsApp/Telegram).
-**Cliente:** Barbería/Salones de belleza en República Dominicana.
+**Proyecto:** SmartBooking AI - Sistema de gestión de citas para negocios de servicios, con canales WhatsApp y Telegram.
+**Usuarios:** negocios que reservan y administran citas.
 **Tecnología Principal:** FastAPI + GPT-4o-mini + React + PostgreSQL + APScheduler.
 **Estado Actual:** **98% MVP Completado** 🚀
 
@@ -94,7 +96,7 @@ graph TD
 ## 🚀 Capacidades Clave
 
 ### 🤖 IA y Conversación
-- **Flujos Naturales:** El bot entiende "mañana en la tarde", "una cita para recorte" y reagendamientos complejos.
+- **Flujos Naturales:** el bot procesa solicitudes de citas y cambios de agenda; los servicios disponibles se configuran por negocio.
 - **Multi-canal:** Misma lógica para WhatsApp y Telegram.
 - **Recordatorios Inteligentes:** Envío automático de confirmaciones con botones interactivos.
 

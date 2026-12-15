@@ -8,7 +8,10 @@ from typing import Dict
 from app.core.response_builder import BotReply
 from app.services import db_service
 from app.services.conversation_manager import conversation_manager
+from app.services.temporal import datetime_in_zone
+from app.utils.date_parse import format_date_human_es
 from app.utils import telegram_ui
+from app.utils.appointment_messages import appointment_location_lines
 from app.utils.conversation_routing import (
     is_affirmative,
     is_negative_reply,
@@ -161,7 +164,11 @@ async def handle_cancel_appointment(nlu_result: Dict, context: Dict) -> str:
                     await conversation_manager.clear_pending_data(business_id, phone_number)
                     await conversation_manager.mark_main_menu(business_id, phone_number)
 
-                    return telegram_ui.main_menu_reply("✅ Tu cita ha sido cancelada exitosamente.", customer_name)
+                    return telegram_ui.main_menu_reply(
+                        "✅ Tu cita ha sido cancelada exitosamente.\n\n"
+                        f"{appointment_location_lines(appt.get('business_name'), appt.get('location_address_snapshot'))}",
+                        customer_name,
+                    )
 
                 return BotReply(
                     "No entendí. Tocá <b>✅ Sí, cancelar</b> o <b>❌ No, mantener</b>.",
@@ -169,8 +176,8 @@ async def handle_cancel_appointment(nlu_result: Dict, context: Dict) -> str:
                 )
 
             # Primera vez, pedir confirmación
-            start_at = datetime.fromisoformat(appt['start_at'].replace('Z', '+00:00'))
-            date_str = start_at.strftime("%A %d de %B")
+            start_at = datetime_in_zone(appt['start_at'], appt.get('business_timezone'))
+            date_str = format_date_human_es(start_at.strftime("%Y-%m-%d"))
             time_str = start_at.strftime("%I:%M %p")
             service_name = appt.get('service_name', 'Servicio')
 
@@ -189,7 +196,8 @@ async def handle_cancel_appointment(nlu_result: Dict, context: Dict) -> str:
                 f"Tu cita:\n"
                 f"📅 {date_str}\n"
                 f"⏰ {time_str}\n"
-                f"📋 {service_name}\n\n"
+                f"📋 {service_name}\n"
+                f"{appointment_location_lines(appt.get('business_name'), appt.get('location_address_snapshot'))}\n\n"
                 "¿Confirmás que querés cancelarla?",
                 keyboard=telegram_ui.with_footer(telegram_ui.cancel_confirm_buttons()),
             )
@@ -235,8 +243,8 @@ async def handle_cancel_appointment(nlu_result: Dict, context: Dict) -> str:
                     selected_appt = appointments[index]
 
                     # Pedir confirmación
-                    start_at = datetime.fromisoformat(selected_appt['start_at'].replace('Z', '+00:00'))
-                    date_str = start_at.strftime("%A %d de %B")
+                    start_at = datetime_in_zone(selected_appt['start_at'], selected_appt.get('business_timezone'))
+                    date_str = format_date_human_es(start_at.strftime("%Y-%m-%d"))
                     time_str = start_at.strftime("%I:%M %p")
                     service_name = selected_appt.get('service_name', 'Servicio')
 
@@ -255,7 +263,8 @@ async def handle_cancel_appointment(nlu_result: Dict, context: Dict) -> str:
                         f"Vas a cancelar:\n"
                         f"📅 {date_str}\n"
                         f"⏰ {time_str}\n"
-                        f"📋 {service_name}\n\n"
+                        f"📋 {service_name}\n"
+                        f"{appointment_location_lines(selected_appt.get('business_name'), selected_appt.get('location_address_snapshot'))}\n\n"
                         "¿Confirmás la cancelación?",
                         keyboard=telegram_ui.with_footer(telegram_ui.cancel_confirm_buttons()),
                     )

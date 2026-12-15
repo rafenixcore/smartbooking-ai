@@ -14,6 +14,7 @@ from app.services.background_tasks import (
     process_appointment_reminders,
     process_waitlist_expiration,
 )
+from app.services import inbound_events
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ async def _check_cron_token(authorization: str = Header(default="")) -> None:
 
 @router.post("/reminders", dependencies=[Depends(_check_cron_token)])
 async def run_reminders():
-    """Recordatorios 24h/2h. Cron: cada ~10-30 min."""
+    """Recordatorio único alrededor de 24h antes. Cron: cada ~10-30 min."""
     await process_appointment_reminders()
     return {"status": "ok", "job": "reminders"}
 
@@ -44,3 +45,9 @@ async def run_waitlist_expiration():
         raise HTTPException(status_code=404, detail="Waitlist diferida (WAITLIST_ENABLED=false)")
     await process_waitlist_expiration()
     return {"status": "ok", "job": "waitlist-expiration"}
+
+
+@router.get("/channel-events/summary", dependencies=[Depends(_check_cron_token)])
+async def channel_event_summary():
+    """Aggregate recoverable WhatsApp work; contains no message or customer data."""
+    return await inbound_events.status_summary()

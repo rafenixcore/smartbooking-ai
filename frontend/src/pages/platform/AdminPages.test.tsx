@@ -149,6 +149,38 @@ describe('platform administration screens', () => {
     expect(saveButton).toBeDisabled()
   })
 
+  it('warns before moving the owner WhatsApp binding from another business', async () => {
+    vi.mocked(platformAPI.getBusiness).mockResolvedValue(detailBusiness)
+    vi.mocked(platformAPI.getWhatsAppConfig).mockResolvedValue({
+      business_id: 41, whatsapp_phone_number_id: null, waba_id: null,
+      credentials_configured: true, status: 'unconfigured',
+      linked_business_name: 'Clínica Centro',
+    })
+    vi.mocked(platformAPI.updateWhatsAppConfig).mockResolvedValue({
+      business_id: 41, whatsapp_phone_number_id: '1180291398493188',
+      waba_id: '2183193562429781', credentials_configured: true,
+      status: 'ids_saved', linked_business_name: detailBusiness.name,
+    })
+    renderBusinessDetail()
+
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      /se moverá a este negocio y dejará de atender el anterior/i,
+    )
+    fireEvent.change(screen.getByLabelText('Phone Number ID'), {
+      target: { value: '1180291398493188' },
+    })
+    fireEvent.change(screen.getByLabelText('WABA ID'), {
+      target: { value: '2183193562429781' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /guardar credenciales/i }))
+
+    expect(await screen.findByText('¿Mover WhatsApp a este negocio?')).toBeInTheDocument()
+    expect(screen.getByText(/dejará de atender Clínica Centro/i)).toBeInTheDocument()
+    expect(platformAPI.updateWhatsAppConfig).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(platformAPI.updateWhatsAppConfig).not.toHaveBeenCalled()
+  })
+
   it('allows clearing both WhatsApp credentials explicitly', async () => {
     vi.mocked(platformAPI.getBusiness).mockResolvedValue(detailBusiness)
     vi.mocked(platformAPI.getWhatsAppConfig).mockResolvedValue({

@@ -1,6 +1,7 @@
 /**
  * Sidebar Navigation Component
  */
+import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { useAuthStore } from '@/store/authStore'
 import { useBusinessStore } from '@/store/businessStore'
@@ -13,6 +14,7 @@ import {
   CalendarClock,
   LogOut,
   Settings,
+  Plus,
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import BrandMark from '@/components/BrandMark'
@@ -29,7 +31,11 @@ const navigation = [
 
 export default function Sidebar({ onItemClick }: { onItemClick?: () => void }) {
   const { user, logout } = useAuthStore()
-  const { businesses, currentBusiness } = useBusinessStore()
+  const { businesses, businessTotal, businessOffset, fetchBusinesses, currentBusiness, setCurrentBusiness } = useBusinessStore()
+  const [businessQuery, setBusinessQuery] = useState('')
+  const activeBusinesses = businesses.filter((business) => business.is_active)
+  // Older persisted Zustand snapshots predate businessTotal.
+  const visibleBusinessTotal = Math.max(businessTotal || 0, businesses.length)
 
   const handleLogout = async () => {
     await logout()
@@ -47,15 +53,58 @@ export default function Sidebar({ onItemClick }: { onItemClick?: () => void }) {
       {/* Business Selector */}
       {currentBusiness && (
         <div className="px-4 py-4 mx-2 mt-2 bg-muted/30 rounded-lg border border-border/20 space-y-3">
-          <div className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">
-            Negocio actual
-          </div>
-          <div className="font-medium truncate text-sm">{currentBusiness.name}</div>
-          <div className="rounded-md border border-border/50 bg-background/50 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
-            {businesses.length > 1
-              ? 'Hay más de un negocio heredado. Contacta soporte para resolverlo antes de activar funciones nuevas.'
-              : 'MVP: un negocio por dueño. Multi-negocio estará disponible en planes de pago.'}
-          </div>
+          {visibleBusinessTotal > 1 ? (
+            <label className="block space-y-2">
+              <span className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Negocio actual</span>
+              <input
+                aria-label="Buscar negocio"
+                value={businessQuery}
+                onChange={(event) => {
+                  const query = event.target.value
+                  setBusinessQuery(query)
+                  void fetchBusinesses(0, query || undefined)
+                }}
+                placeholder="Buscar negocio"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              />
+              <select
+                aria-label="Negocio actual"
+                value={currentBusiness.id}
+                onChange={(event) => {
+                  const selected = activeBusinesses.find((business) => business.id === Number(event.target.value))
+                  if (selected) setCurrentBusiness(selected)
+                }}
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              >
+                {currentBusiness && !activeBusinesses.some((business) => business.id === currentBusiness.id) && (
+                  <option value={currentBusiness.id}>{currentBusiness.name}</option>
+                )}
+                {activeBusinesses.map((business) => (
+                  <option key={business.id} value={business.id}>{business.name}</option>
+                ))}
+              </select>
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span>{businesses.length ? businessOffset + 1 : 0}–{Math.min(businessOffset + businesses.length, visibleBusinessTotal)} de {visibleBusinessTotal}</span>
+                <span className="flex gap-2">
+                  <button type="button" aria-label="Negocios anteriores" disabled={businessOffset <= 0} onClick={() => void fetchBusinesses(Math.max(0, businessOffset - 50), businessQuery || undefined)}>‹</button>
+                  <button type="button" aria-label="Más negocios" disabled={businessOffset + businesses.length >= visibleBusinessTotal} onClick={() => void fetchBusinesses(businessOffset + 50, businessQuery || undefined)}>›</button>
+                </span>
+              </div>
+            </label>
+          ) : (
+            <>
+              <div className="text-xs text-muted-foreground uppercase tracking-wider font-semibold">Negocio actual</div>
+              <div className="font-medium truncate text-sm">{currentBusiness.name}</div>
+            </>
+          )}
+          <NavLink
+            to="/businesses/new"
+            onClick={onItemClick}
+            className="inline-flex items-center gap-2 text-sm font-medium text-primary hover:underline"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Agregar negocio
+          </NavLink>
         </div>
       )}
 

@@ -35,11 +35,12 @@ def ctx(state="idle", **extra):
         ("help", "show_menu", False),
         ("1", "menu_option", False),
         ("5", "menu_option", False),
-        ("que horario tienen", "business_info", False),
+        ("que horario tienen", "unsupported_input", False),
+        ("que servicios ofreces", "unsupported_input", False),
         ("cuanto cuesta un carro", "out_of_domain", False),
         ("esto es una mierda", "abusive", False),
-        # Con el interruptor de IA apagado (default), los atajos no consumen cuota de IA
-        ("quiero cita mañana a las 10", "direct_shortcut", False),
+        # En esta fase, el texto libre vuelve al menú; no se interpreta la fecha.
+        ("quiero cita mañana a las 10", "unsupported_input", False),
     ],
 )
 def test_route_guided_message_idle_routes(text, kind, uses_ai):
@@ -50,7 +51,7 @@ def test_route_guided_message_idle_routes(text, kind, uses_ai):
 
 def test_numeric_message_in_active_flow_is_not_global_menu():
     decision = route_guided_message("1", ctx(state="awaiting_slot_selection"))
-    assert decision.kind == "active_flow"
+    assert decision.kind == "active_flow_fallback"
     assert decision.option is None
     assert decision.uses_ai is False
 

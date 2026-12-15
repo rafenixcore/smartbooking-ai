@@ -5,7 +5,7 @@
 
 ## Summary
 
-Documentar SmartBooking AI como sistema brownfield ya avanzado: backend FastAPI, frontend React, canales WhatsApp/Telegram, PostgreSQL, Alembic, scheduler y NLU con OpenAI. Esta baseline no implementa funcionalidad; establece una fuente de verdad para futuras specs.
+Documentar SmartBooking AI como sistema brownfield ya avanzado: backend FastAPI, frontend React, WhatsApp activo, Telegram pausado, PostgreSQL, Alembic, scheduler y NLU con OpenAI. Esta baseline no implementa funcionalidad; establece una fuente de verdad para futuras specs.
 
 ## Technical Context
 
@@ -16,8 +16,8 @@ Documentar SmartBooking AI como sistema brownfield ya avanzado: backend FastAPI,
 **Target Platform**: Linux server / Docker Compose local.  
 **Project Type**: Web app + API backend + conversational webhooks.  
 **Performance Goals**: Mantener rutas determinísticas sin IA para menú, confirmaciones y selecciones numéricas.  
-**Constraints**: Multi-tenant por `business_id`; acciones críticas requieren confirmación; paridad WhatsApp/Telegram.  
-**Scale/Scope**: MVP para barberías/salones con potencial multi-negocio y multi-canal.
+**Constraints**: Multi-tenant por `business_id`; acciones críticas requieren confirmación; paridad entre canales activos. Telegram queda deshabilitado por defecto.
+**Scale/Scope**: MVP para negocios de servicios que trabajan con citas, con canales conversacionales y panel web. Cada dueño administra un negocio en la fase actual.
 
 ## Constitution Check
 
@@ -25,7 +25,7 @@ Documentar SmartBooking AI como sistema brownfield ya avanzado: backend FastAPI,
 - Tenant safety: PASS, entidades y rutas documentan propiedad por negocio.
 - IA como intérprete: PASS, se declara como principio del sistema.
 - Guided conversation first: PASS, queda como dirección de la próxima feature.
-- Channel parity: PASS, WhatsApp y Telegram se documentan como comportamiento compartido.
+- Active channel parity: PASS, WhatsApp es el canal activo y Telegram está temporalmente pausado; futuras pruebas cubren los canales activos.
 - Tests for sensitive changes: PASS, no hay cambios funcionales en esta baseline.
 
 ## Project Structure

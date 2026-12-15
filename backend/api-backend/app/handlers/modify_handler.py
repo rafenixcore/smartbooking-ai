@@ -11,8 +11,10 @@ from app.core.response_builder import BotReply
 from app.handlers.booking_handler import _paginate_slots, render_slots_reply
 from app.services import db_service
 from app.services.conversation_manager import conversation_manager
+from app.services.temporal import datetime_in_zone
 from app.utils import telegram_ui
-from app.utils.date_parse import DEFAULT_OPERATIONAL_TZ, format_date_human_es
+from app.utils.appointment_messages import appointment_location_lines
+from app.utils.date_parse import format_date_human_es
 from app.utils.time_parser import parse_time_candidates, pick_exact_slot, sort_slots_by_requested_time
 
 logger = logging.getLogger(__name__)
@@ -136,8 +138,8 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
             # Solo tiene 1 cita
             if len(appointments) == 1:
                 appt = appointments[0]
-                start_at = datetime.fromisoformat(appt['start_at'].replace('Z', '+00:00'))
-                date_str = start_at.strftime("%A %d de %B")
+                start_at = datetime_in_zone(appt['start_at'], appt.get('business_timezone'))
+                date_str = format_date_human_es(start_at.strftime("%Y-%m-%d"))
                 time_str = start_at.strftime("%I:%M %p")
                 service_name = appt.get('service_name', 'Servicio')
 
@@ -159,14 +161,15 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
                 days = await db_service.get_available_days_in_range(
                     business_id=business_id,
                     service_id=int(appt.get("service") or 0),
-                    start_date=datetime.now(DEFAULT_OPERATIONAL_TZ).date(),
-                    end_date=datetime.now(DEFAULT_OPERATIONAL_TZ).date() + timedelta(days=13),
+                    start_date=await db_service.get_business_today(business_id),
+                    end_date=await db_service.get_business_today(business_id) + timedelta(days=13),
                 )
                 return BotReply(
                     f"Tu cita actual:\n"
                     f"📅 {date_str}\n"
                     f"⏰ {time_str}\n"
-                    f"📋 {service_name}\n\n"
+                    f"📋 {service_name}\n"
+                    f"{appointment_location_lines(appt.get('business_name'), appt.get('location_address_snapshot'))}\n\n"
                     "¿Para cuándo querés reagendarla?",
                     keyboard=telegram_ui.with_footer(telegram_ui.day_buttons(days)),
                 )
@@ -231,8 +234,8 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
                     days = await db_service.get_available_days_in_range(
                         business_id=business_id,
                         service_id=int(selected_appt.get("service") or 0),
-                        start_date=datetime.now(DEFAULT_OPERATIONAL_TZ).date(),
-                        end_date=datetime.now(DEFAULT_OPERATIONAL_TZ).date() + timedelta(days=13),
+                        start_date=await db_service.get_business_today(business_id),
+                        end_date=await db_service.get_business_today(business_id) + timedelta(days=13),
                     )
                     return BotReply(
                         f"Perfecto. ¿Para cuándo querés reagendar tu {service_name}?",
@@ -269,8 +272,8 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
             days = await db_service.get_available_days_in_range(
                 business_id=business_id,
                 service_id=int(service_id or 0),
-                start_date=datetime.now(DEFAULT_OPERATIONAL_TZ).date(),
-                end_date=datetime.now(DEFAULT_OPERATIONAL_TZ).date() + timedelta(days=13),
+                start_date=await db_service.get_business_today(business_id),
+                end_date=await db_service.get_business_today(business_id) + timedelta(days=13),
             )
             await conversation_manager.update_context(
                 business_id,
@@ -328,6 +331,13 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
                     date=new_date,
                     preferred_time=new_time if new_time else None
                 )
+
+                if availability.get("error") == "travel_configuration_required":
+                    await conversation_manager.clear_pending_data(business_id, phone_number)
+                    return BotReply(
+                        availability.get("detail") or "Las reservas en este negocio todavía no están habilitadas.",
+                        keyboard=telegram_ui.with_footer([]),
+                    )
 
                 slots = availability.get("available_slots", [])
 
@@ -434,6 +444,34 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
                 appointment_id=selected_appointment_id,
                 update_data=update_data
             )
+            if isinstance(updated_appt, dict) and updated_appt.get("error") == "slot_conflict":
+                fresh = await db_service.get_availability(
+                    business_id=business_id,
+                    service_id=int(pending_data.get("service_id") or pending_data.get("service") or 0),
+                    date=str(new_date),
+                )
+                fresh_pending = {
+                    **pending_data,
+                    "new_date": new_date,
+                    "available_slots": fresh.get("available_slots", [])[:8],
+                    "slot_page": 0,
+                }
+                await conversation_manager.update_context(
+                    business_id,
+                    phone_number,
+                    {
+                        "current_intent": "modify_appointment",
+                        "state": "awaiting_slot_selection_modify",
+                        "pending_data": fresh_pending,
+                    },
+                )
+                return render_slots_reply(
+                    {**fresh_pending, "date": str(new_date)},
+                    page=0,
+                    header="Ese horario acaba de ocuparse. Te comparto las opciones actualizadas:",
+                )
+            if isinstance(updated_appt, dict) and updated_appt.get("error"):
+                raise RuntimeError(f"appointment update rejected: {updated_appt.get('error')}")
             logger.info(
                 "appointment_modified business=%s user=%s customer=%s appointment=%s slot=%s",
                 business_id,
@@ -452,11 +490,16 @@ async def handle_modify_appointment(nlu_result: Dict, context: Dict) -> str:
                 if isinstance(new_date, str) and len(str(new_date)) == 10
                 else str(new_date)
             )
+            selected_appointment = next(
+                (item for item in appointments if item.get("id") == selected_appointment_id),
+                {},
+            )
             return telegram_ui.main_menu_reply(
                 "✅ ¡Listo! Tu cita se reagendó exitosamente\n\n"
                 f"📅 Nueva fecha: {date_out}\n"
                 f"⏰ Nueva hora: {selected_slot['start_time']}\n"
-                f"📋 {service_name}",
+                f"📋 {service_name}\n"
+                f"{appointment_location_lines(selected_appointment.get('business_name'), selected_appointment.get('location_address_snapshot'))}",
                 customer_name,
             )
 

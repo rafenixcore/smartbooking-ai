@@ -24,9 +24,15 @@ def test_get_customer_appointment_filters_by_customer(monkeypatch):
                 id=11, service_id=3,
                 date=datetime(2026, 8, 28, 9, 0, tzinfo=timezone.utc),
                 status="C",
+                service_name_snapshot="Corte",
+                location_address_snapshot="Av. Central 12",
             )
             service = SimpleNamespace(name="Corte")
-            return (appointment, service)
+            business = SimpleNamespace(
+                name="Clínica Centro",
+                timezone="America/Santo_Domingo",
+            )
+            return (appointment, service, business)
 
     class FakeSession:
         async def __aenter__(self): return self
@@ -41,6 +47,8 @@ def test_get_customer_appointment_filters_by_customer(monkeypatch):
 
     assert result["id"] == 11
     assert result["service_name"] == "Corte"
+    assert result["business_name"] == "Clínica Centro"
+    assert result["business_timezone"] == "America/Santo_Domingo"
     # El query filtra por appointment_id Y customer_id
     def _walk(clause):
         if isinstance(clause, BindParameter):

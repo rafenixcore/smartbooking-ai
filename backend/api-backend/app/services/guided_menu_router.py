@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, Optional
 
-from app.config import config
 from app.core.response_builder import BotReply
 from app.handlers.booking_handler import (
     handle_book_appointment,
@@ -26,12 +25,13 @@ from app.services import db_service
 from app.services.conversation_manager import conversation_manager
 from app.services.no_services_nlu import NO_SERVICES_GENERIC
 from app.utils import telegram_ui
+from app.utils.appointment_messages import appointment_location_lines
 from app.utils.conversation_routing import (
     is_random_or_greeting,
-    is_short_confirmation_message,
     parse_menu_choice,
 )
 from app.utils.date_parse import format_date_human_es
+from app.services.temporal import datetime_in_zone
 
 ACTIVE_FLOW_TIMEOUT_SECONDS = 30 * 60
 
@@ -197,40 +197,6 @@ def _looks_ambiguous(text: str) -> bool:
     return t in ambiguous
 
 
-def _looks_business_info(text: str) -> bool:
-    t = _norm(text)
-    phrases = (
-        "horario",
-        "horarios",
-        "ubicacion",
-        "ubicación",
-        "direccion",
-        "dirección",
-        "donde estan",
-        "dónde están",
-        "donde queda",
-        "qué horario",
-        "que horario",
-    )
-    return any(p in t for p in phrases)
-
-
-def _looks_services(text: str) -> bool:
-    t = _norm(text)
-    phrases = (
-        "que servicios",
-        "qué servicios",
-        "servicios ofreces",
-        "servicios ofrece",
-        "ver servicios",
-        "mostrar servicios",
-        "lista de servicios",
-        "catalogo",
-        "catálogo",
-    )
-    return any(p in t for p in phrases)
-
-
 def route_guided_message(message_text: str, context: dict) -> RouteDecision:
     """Classify a user message before channel quota and NLU decisions."""
     t = _norm(message_text)
@@ -256,11 +222,9 @@ def route_guided_message(message_text: str, context: dict) -> RouteDecision:
         return RouteDecision("exit_flow", reason="exit")
 
     if _is_active_context(context):
-        deterministic_active = t.isdigit() or is_short_confirmation_message(message_text)
         return RouteDecision(
-            "active_flow",
-            reason="active_flow",
-            uses_ai=config.ai_enabled and not deterministic_active,
+            "active_flow_fallback",
+            reason="guided_choice_required",
         )
 
     choice = parse_menu_choice(message_text)
@@ -280,16 +244,11 @@ def route_guided_message(message_text: str, context: dict) -> RouteDecision:
         return RouteDecision("out_of_domain", reason="out_of_domain")
     if _looks_ambiguous(message_text):
         return RouteDecision("ambiguous_fallback", reason="ambiguous")
-    if _looks_services(message_text):
-        return RouteDecision("business_services", reason="services")
-    if _looks_business_info(message_text):
-        return RouteDecision("business_info", reason="business_info")
-
     booking_words = ("agendar", "reservar", "cita", "turno")
     if any(word in t for word in booking_words):
-        return RouteDecision("direct_shortcut", reason="booking_shortcut", uses_ai=config.ai_enabled)
+        return RouteDecision("unsupported_input", reason="guided_booking_required")
 
-    return RouteDecision("pass_to_nlu", reason="needs_interpretation", uses_ai=config.ai_enabled)
+    return RouteDecision("unsupported_input", reason="guided_menu_required")
 
 
 def _with_menu(prefix: str, customer_name: str = "") -> BotReply:
@@ -427,6 +386,8 @@ def _callback_valid_for_state(ns: str, context: dict) -> bool:
         return state == "booking_month"
     if ns == "month_browse":
         return state == "booking_current_week"
+    if ns in ("month_next", "month_previous"):
+        return state == "booking_month"
     if ns == "week":
         return state == "booking_week"
     if ns == "resume":
@@ -482,7 +443,7 @@ async def _modify_available_days(business_id: int, service_id: int, context: dic
     from datetime import date as date_type
     from datetime import timedelta
 
-    today = datetime.now(timezone.utc).date()
+    today = await db_service.get_business_today(business_id)
     days = await db_service.get_available_days_in_range(
         business_id=business_id,
         service_id=service_id,
@@ -610,12 +571,13 @@ async def _handle_inline_callback(
                 "pending_data": {"appointment_id": appt["id"]},
             },
         )
-        start = datetime.fromisoformat(str(appt["start_at"]).replace("Z", "+00:00"))
+        start = datetime_in_zone(str(appt["start_at"]), appt.get("business_timezone"))
         return BotReply(
             f"Vas a cancelar:\n"
-            f"📅 {start.strftime('%A %d de %B')}\n"
+            f"📅 {format_date_human_es(start.strftime('%Y-%m-%d'))}\n"
             f"⏰ {start.strftime('%I:%M %p')}\n"
-            f"📋 {appt['service_name']}\n\n"
+            f"📋 {appt['service_name']}\n"
+            f"{appointment_location_lines(appt.get('business_name'), appt.get('location_address_snapshot'))}\n\n"
             "¿Confirmás la cancelación?",
             keyboard=telegram_ui.with_footer(telegram_ui.cancel_confirm_buttons()),
         )
@@ -639,10 +601,19 @@ async def _handle_inline_callback(
             await _clear_to_idle(business_id, user_key)
             await _mark_main_menu(business_id, user_key)
             return telegram_ui.main_menu_reply("Entendido, tu cita se mantiene.", customer_name)
+        appt = await db_service.get_customer_appointment(
+            appointment_id, int(context.get("customer_id") or 0)
+        )
+        if not appt:
+            return _stale_reply()
         await db_service.cancel_appointment(appointment_id=appointment_id, notes="Cancelado por el cliente vía Telegram")
         await _clear_to_idle(business_id, user_key)
         await _mark_main_menu(business_id, user_key)
-        return telegram_ui.main_menu_reply("✅ Tu cita ha sido cancelada exitosamente.", customer_name)
+        return telegram_ui.main_menu_reply(
+            "✅ Tu cita ha sido cancelada exitosamente.\n\n"
+            f"{appointment_location_lines(appt.get('business_name'), appt.get('location_address_snapshot'))}",
+            customer_name,
+        )
 
     if ns == "modify_appt":
         appt = await db_service.get_customer_appointment(
@@ -681,6 +652,18 @@ async def _handle_inline_callback(
 
     if ns == "month_browse":
         return await handle_booking_month(business_id, user_key, context)
+
+    if ns == "month_next":
+        pending = context.get("pending_data") or {}
+        stored_offset = pending.get("calendar_month_offset")
+        offset = (int(stored_offset) if stored_offset is not None else 1) + 3
+        return await handle_booking_month(business_id, user_key, context, month_offset=offset)
+
+    if ns == "month_previous":
+        pending = context.get("pending_data") or {}
+        stored_offset = pending.get("calendar_month_offset")
+        offset = max(0, (int(stored_offset) if stored_offset is not None else 1) - 3)
+        return await handle_booking_month(business_id, user_key, context, month_offset=offset)
 
     if ns == "week":
         return await handle_booking_day(business_id, user_key, int(value), context)
@@ -760,6 +743,18 @@ async def execute_guided_route(
         await _mark_main_menu(business_id, user_key)
         return _with_menu("No estoy seguro de qué querés hacer. Elegí una opción:", customer_name)
 
+    if decision.kind in ("active_flow_fallback", "unsupported_input"):
+        if _is_active_context(context):
+            return BotReply(
+                "No reconocí esa respuesta. Elegí una de las opciones que aparecen "
+                "o usá la navegación para volver al paso anterior.",
+                keyboard=telegram_ui.with_footer([]),
+            )
+        await _mark_main_menu(business_id, user_key)
+        return _with_menu(
+            "Para gestionar una cita, elegí una opción del menú.", customer_name
+        )
+
     if decision.kind == "out_of_domain":
         await _mark_main_menu(business_id, user_key)
         return _with_menu(
@@ -794,4 +789,13 @@ async def execute_guided_route(
         if decision.option == "5":
             return await handle_business_info(business_id)
 
-    return None
+    # Cualquier entrada fuera de los callbacks y opciones permitidos debe tener
+    # una respuesta guiada; nunca se deriva a un intérprete de texto libre.
+    if _is_active_context(context):
+        return BotReply(
+            "No reconocí esa respuesta. Elegí una de las opciones que aparecen "
+            "o usá la navegación para volver al paso anterior.",
+            keyboard=telegram_ui.with_footer([]),
+        )
+    await _mark_main_menu(business_id, user_key)
+    return _with_menu("Para gestionar una cita, elegí una opción del menú:", customer_name)

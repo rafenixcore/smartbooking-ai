@@ -9,14 +9,16 @@ import { businessAPI } from '@/services/api'
 interface BusinessState {
   currentBusiness: Business | null
   businesses: Business[]
+  businessTotal: number
+  businessOffset: number
   isLoading: boolean
   error: string | null
 
   // Actions
-  fetchBusinesses: () => Promise<void>
+  fetchBusinesses: (offset?: number, q?: string) => Promise<void>
   createBusiness: (data: BusinessFormData) => Promise<Business>
   setCurrentBusiness: (business: Business) => void
-  updateBusiness: (id: number, data: Partial<Business>) => Promise<void>
+  updateBusiness: (id: number, data: Partial<Business>, addressDecisions?: Record<number, string>) => Promise<void>
   clearError: () => void
 }
 
@@ -25,21 +27,37 @@ export const useBusinessStore = create<BusinessState>()(
     (set, get) => ({
       currentBusiness: null,
       businesses: [],
+      businessTotal: 0,
+      businessOffset: 0,
       isLoading: false,
       error: null,
 
-      fetchBusinesses: async () => {
+      fetchBusinesses: async (offset = 0, q) => {
         set({ isLoading: true, error: null })
         try {
-          const businesses = await businessAPI.list()
+          const page = await businessAPI.list(offset, 50, q, true)
+          const businesses = page.results
           const current = get().currentBusiness
-          const currentStillExists = current
-            ? businesses.some((business) => business.id === current.id)
+          let currentStillExists = current
+            ? businesses.some((business) => business.id === current.id && business.is_active)
             : false
+          if (current && q) currentStillExists = true
+          if (current && !currentStillExists && !q) {
+            try {
+              const selected = await businessAPI.get(current.id)
+              currentStillExists = selected.is_active
+              if (selected.is_active) set({ currentBusiness: selected })
+            } catch {
+              currentStillExists = false
+            }
+          }
+          const firstActiveBusiness = businesses.find((business) => business.is_active) || null
           set({
             businesses,
+            businessTotal: page.count,
+            businessOffset: page.offset || 0,
             isLoading: false,
-            currentBusiness: currentStillExists ? current : businesses[0] || null,
+            currentBusiness: currentStillExists ? get().currentBusiness || current : firstActiveBusiness,
           })
         } catch (error: any) {
           set({
@@ -53,15 +71,12 @@ export const useBusinessStore = create<BusinessState>()(
       createBusiness: async (data: BusinessFormData) => {
         set({ isLoading: true, error: null })
         try {
-          if (get().businesses.length > 0) {
-            throw new Error(
-              'El MVP permite un negocio por dueño. Multi-negocio estará disponible en planes de pago.'
-            )
-          }
           const created = await businessAPI.create(data)
-          const businesses = [...get().businesses, created]
+          const businesses = [created, ...get().businesses.filter((business) => business.id !== created.id)].slice(0, 50)
           set({
             businesses,
+            businessTotal: get().businessTotal + 1,
+            businessOffset: 0,
             currentBusiness: created,
             isLoading: false,
           })
@@ -76,13 +91,13 @@ export const useBusinessStore = create<BusinessState>()(
       },
 
       setCurrentBusiness: (business: Business) => {
-        set({ currentBusiness: business })
+        if (business.is_active) set({ currentBusiness: business })
       },
 
-      updateBusiness: async (id: number, data: Partial<Business>) => {
+      updateBusiness: async (id: number, data: Partial<Business>, addressDecisions?: Record<number, string>) => {
         set({ isLoading: true, error: null })
         try {
-          const updated = await businessAPI.update(id, data)
+          const updated = await businessAPI.update(id, data, addressDecisions)
 
           // Update in list
           const businesses = get().businesses.map((b) =>

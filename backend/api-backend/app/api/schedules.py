@@ -8,6 +8,7 @@ from sqlalchemy.future import select
 from app.core.database import get_db
 from app.core.dependencies import get_current_owner
 from app.models import (
+    Appointment,
     Business,
     Owner,
     ScheduleException,
@@ -24,6 +25,11 @@ from app.schemas import (
     TimeBlockOut,
 )
 from app.services.schedule_logic import ranges_overlap, validate_exception_fields
+from app.services.schedule_overlap import preview_affected_appointments, preview_weekly_overlaps
+from app.services.schedule_overlap import preview_exception_appointments
+from app.services import appointment_capacity
+from app.services.db_service import get_availability
+from app.services.temporal import business_zone, parse_aware_datetime
 
 router = APIRouter()
 
@@ -128,7 +134,43 @@ async def create_schedule_rule(
     db: AsyncSession = Depends(get_db),
     current_owner: Owner = Depends(get_current_owner),
 ):
-    await _get_owned_business(business_id, db, current_owner)
+    business = await _get_owned_business(business_id, db, current_owner)
+    if rule_in.is_available and rule_in.start_time >= rule_in.end_time:
+        raise HTTPException(status_code=422, detail="La hora de inicio debe ser anterior a la hora de cierre")
+
+    locked_owner = await db.scalar(
+        select(Owner.id).where(Owner.id == current_owner.id).with_for_update()
+    )
+    if locked_owner is None:
+        raise HTTPException(status_code=404, detail="Dueño no encontrado")
+    overlaps = await preview_weekly_overlaps(
+        db,
+        owner_id=current_owner.id,
+        business=business,
+        day_of_week=rule_in.day_of_week,
+        is_available=rule_in.is_available,
+        start_time=rule_in.start_time,
+        end_time=rule_in.end_time,
+    )
+    affected_appointments = await preview_affected_appointments(
+        db,
+        business=business,
+        day_of_week=rule_in.day_of_week,
+        is_available=rule_in.is_available,
+        start_time=rule_in.start_time,
+        end_time=rule_in.end_time,
+    )
+    if (overlaps or affected_appointments) and not rule_in.confirm_conflicts:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "reason": "schedule_conflicts",
+                "message": "Revisa los horarios y citas indicados. Puedes corregirlos o confirmar que deseas guardar este horario.",
+                "overlapping_business_hours": overlaps,
+                "affected_appointments": affected_appointments,
+            },
+        )
 
     result = await db.execute(
         select(ScheduleRule)
@@ -150,7 +192,10 @@ async def create_schedule_rule(
         for duplicate in existing_rules[1:]:
             await db.delete(duplicate)
     else:
-        rule = ScheduleRule(**rule_in.model_dump(), business_id=business_id)
+        rule = ScheduleRule(
+            **rule_in.model_dump(exclude={"confirm_conflicts"}),
+            business_id=business_id,
+        )
         db.add(rule)
 
     await db.commit()
@@ -273,11 +318,14 @@ async def create_schedule_exception(
     db: AsyncSession = Depends(get_db),
     current_owner: Owner = Depends(get_current_owner),
 ):
-    await _get_owned_business(business_id, db, current_owner)
+    business = await _get_owned_business(business_id, db, current_owner)
 
     _validate_exception_or_422(
         exception_in.type, exception_in.all_day, exception_in.start_time, exception_in.end_time
     )
+
+    # Serialize closure creation with reservations and other closure previews.
+    await db.execute(select(Owner.id).where(Owner.id == current_owner.id).with_for_update())
 
     await _assert_no_exception_overlap(
         db=db,
@@ -288,9 +336,109 @@ async def create_schedule_exception(
         end_time=exception_in.end_time,
     )
 
+    affected = await preview_exception_appointments(
+        db,
+        business=business,
+        exception_date=exception_in.date,
+        exception_type=exception_in.type,
+        all_day=exception_in.all_day,
+        start_time=exception_in.start_time,
+        end_time=exception_in.end_time,
+    )
+    decisions = exception_in.appointment_decisions
+    affected_ids = {item["appointment_id"] for item in affected}
+    decision_ids = [item.appointment_id for item in decisions]
+    if affected and (
+        not exception_in.confirm_conflicts
+        or len(decision_ids) != len(set(decision_ids))
+        or set(decision_ids) != affected_ids
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "closure_appointment_decisions_required",
+                "message": "Revisa cada cita afectada y elige conservar, cancelar o reprogramar antes de aplicar el cierre.",
+                "affected_appointments": affected,
+            },
+        )
+
+    applied_decisions = []
+    for decision in decisions:
+        if decision.appointment_id not in affected_ids:
+            raise HTTPException(status_code=422, detail="La decisión incluye una cita que no está afectada por este cierre")
+        if decision.action == "keep":
+            applied_decisions.append({"appointment_id": decision.appointment_id, "action": "keep"})
+            continue
+        if not decision.manual_contact_confirmed:
+            raise HTTPException(
+                status_code=422,
+                detail="Confirma el contacto manual con el cliente antes de cancelar o reprogramar.",
+            )
+        if decision.action == "cancel":
+            try:
+                await appointment_capacity.cancel_appointment(
+                    db,
+                    owner_id=current_owner.id,
+                    business_id=business_id,
+                    appointment_id=decision.appointment_id,
+                    actor_source="owner_schedule_closure",
+                )
+            except appointment_capacity.AppointmentCapacityError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+            applied_decisions.append({
+                "appointment_id": decision.appointment_id,
+                "action": "cancel",
+                "manual_contact_confirmed": True,
+            })
+            continue
+        if decision.new_start is None:
+            raise HTTPException(status_code=422, detail="Elige una nueva fecha y hora para reprogramar la cita.")
+        decision_start = decision.new_start
+        if decision_start.tzinfo is None or decision_start.utcoffset() is None:
+            raise HTTPException(status_code=422, detail="La nueva fecha requiere zona horaria.")
+        local_date = decision_start.astimezone(business_zone(business.timezone)).date()
+        async with db.begin_nested():
+            appointment = (await db.execute(
+                select(Appointment).where(
+                    Appointment.id == decision.appointment_id,
+                    Appointment.business_id == business_id,
+                )
+            )).scalars().first()
+            if appointment is None:
+                raise HTTPException(status_code=409, detail="La cita dejó de estar disponible para reprogramar")
+            avail = await get_availability(
+                business_id,
+                appointment.service_id,
+                local_date.isoformat(),
+                db=db,
+            )
+            available_starts = {
+                parse_aware_datetime(slot["start_datetime"]).astimezone(timezone.utc)
+                for slot in avail.get("available_slots", [])
+            }
+            if decision_start.astimezone(timezone.utc) not in available_starts:
+                raise HTTPException(status_code=409, detail="La hora elegida no está disponible para reprogramar")
+            try:
+                await appointment_capacity.update_appointment(
+                    db,
+                    owner_id=current_owner.id,
+                    business_id=business_id,
+                    appointment_id=decision.appointment_id,
+                    start_at=decision_start,
+                )
+            except appointment_capacity.AppointmentCapacityError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        applied_decisions.append({
+            "appointment_id": decision.appointment_id,
+            "action": "reschedule",
+            "new_start": decision_start.astimezone(timezone.utc).isoformat(),
+            "manual_contact_confirmed": True,
+        })
+
     new_exception = ScheduleException(
-        **exception_in.model_dump(),
+        **exception_in.model_dump(exclude={"confirm_conflicts", "appointment_decisions"}),
         business_id=business_id,
+        resolution_json={"appointments": applied_decisions},
     )
     db.add(new_exception)
     await db.commit()

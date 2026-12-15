@@ -1,35 +1,41 @@
 import { FormEvent, useEffect, useState } from 'react'
-import { Building2, MapPin, Phone, Store } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Building2, Phone, Store } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from '@/components/ui'
 import { useBusinessStore } from '@/store/businessStore'
 import type { BusinessFormData } from '@/types'
+import { timeZoneOptions } from '@/utils/timezones'
 
 type BusinessOnboardingProps = {
   compact?: boolean
+  createNew?: boolean
   onCreated?: () => void
 }
 
-export default function BusinessOnboarding({ compact = false, onCreated }: BusinessOnboardingProps) {
+export default function BusinessOnboarding({ compact = false, createNew = false, onCreated }: BusinessOnboardingProps) {
   const { currentBusiness, createBusiness, updateBusiness, isLoading } = useBusinessStore()
+  const navigate = useNavigate()
   const [error, setError] = useState<string | null>(null)
   const [form, setForm] = useState<BusinessFormData>({
     name: '',
     phone: '',
     description: '',
     address: '',
+    timezone: 'America/Santo_Domingo',
   })
 
   useEffect(() => {
-    if (currentBusiness && !currentBusiness.onboarding_completed_at) {
+    if (!createNew && currentBusiness && !currentBusiness.onboarding_completed_at) {
       setForm({
         name: currentBusiness.name || '',
         phone: currentBusiness.phone || '',
         description: currentBusiness.description || '',
         address: currentBusiness.address || '',
+        timezone: currentBusiness.timezone || 'America/Santo_Domingo',
       })
     }
-  }, [currentBusiness])
+  }, [currentBusiness, createNew])
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault()
@@ -42,14 +48,16 @@ export default function BusinessOnboarding({ compact = false, onCreated }: Busin
         phone: form.phone.trim(),
         description: form.description?.trim() || undefined,
         address: form.address?.trim() || undefined,
+        timezone: form.timezone || 'America/Santo_Domingo',
       }
-      if (currentBusiness) {
+      if (currentBusiness && !createNew) {
         await updateBusiness(currentBusiness.id, profile)
       } else {
         await createBusiness(profile)
       }
       toast.success('Información del negocio guardada')
       onCreated?.()
+      if (!compact) navigate('/schedule?setup=required')
     } catch (err: any) {
       const detail = err?.response?.data?.detail
       setError(typeof detail === 'string' ? detail : 'No se pudo crear el negocio')
@@ -66,7 +74,7 @@ export default function BusinessOnboarding({ compact = false, onCreated }: Busin
             </div>
             <div>
                 <h1 className="text-3xl font-bold text-foreground">
-                {currentBusiness ? 'Completa el perfil de tu negocio' : 'Registra tu negocio'}
+                {createNew ? 'Agrega otro negocio' : currentBusiness ? 'Completa el perfil de tu negocio' : 'Registra tu negocio'}
               </h1>
               <p className="mt-2 text-muted-foreground">
                 Completa los datos principales para continuar al panel y administrar tus citas.
@@ -86,7 +94,7 @@ export default function BusinessOnboarding({ compact = false, onCreated }: Busin
                 setForm={setForm}
                 error={error}
                 isLoading={isLoading}
-                submitLabel={currentBusiness ? 'Completar alta' : 'Crear negocio'}
+                submitLabel={createNew ? 'Crear negocio' : currentBusiness ? 'Completar alta' : 'Crear negocio'}
                 onSubmit={handleSubmit}
               />
             </CardContent>
@@ -99,7 +107,7 @@ export default function BusinessOnboarding({ compact = false, onCreated }: Busin
             setForm={setForm}
             error={error}
             isLoading={isLoading}
-            submitLabel={currentBusiness ? 'Completar alta' : 'Crear negocio'}
+            submitLabel={createNew ? 'Crear negocio' : currentBusiness ? 'Completar alta' : 'Crear negocio'}
             onSubmit={handleSubmit}
           />
         )}
@@ -156,6 +164,21 @@ function BusinessForm({
         onChange={(event) => setForm({ ...form, address: event.target.value })}
         placeholder="Opcional"
       />
+
+      <div>
+        <label htmlFor="business-timezone" className="mb-2 block text-sm font-semibold text-foreground">
+          Zona horaria del negocio
+        </label>
+        <select
+          id="business-timezone"
+          value={form.timezone || 'America/Santo_Domingo'}
+          onChange={(event) => setForm({ ...form, timezone: event.target.value })}
+          className="flex h-10 w-full rounded-control border border-input bg-background px-3 py-2 text-sm"
+        >
+          {timeZoneOptions.map((zone) => <option key={zone} value={zone}>{zone}</option>)}
+        </select>
+        <p className="mt-1 text-xs text-muted-foreground">Las citas y los horarios se muestran y calculan con esta zona.</p>
+      </div>
 
       <div>
         <label className="mb-2 block text-sm font-semibold text-foreground">

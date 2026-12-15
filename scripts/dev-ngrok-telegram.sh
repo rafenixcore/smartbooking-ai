@@ -12,6 +12,11 @@
 # llama al API desde otro origen (CORS).
 
 set -euo pipefail
+if [[ "${TELEGRAM_ENABLED:-false}" != "true" ]]; then
+  echo "Telegram está pausado. Define TELEGRAM_ENABLED=true solo al reactivar este canal explícitamente."
+  exit 1
+fi
+
 BASE="${1:-${NGROK_HTTPS_URL:-}}"
 if [[ -z "${TELEGRAM_BOT_TOKEN:-}" ]]; then
   echo "Definí TELEGRAM_BOT_TOKEN (ej. en .env: source .env 2>/dev/null || true)"

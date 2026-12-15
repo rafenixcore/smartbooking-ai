@@ -74,6 +74,7 @@ export default function AdminBusinessDetail() {
   const [whatsAppSaving, setWhatsAppSaving] = useState(false)
   const [whatsAppError, setWhatsAppError] = useState('')
   const [confirmClearWhatsApp, setConfirmClearWhatsApp] = useState(false)
+  const [confirmReassignWhatsApp, setConfirmReassignWhatsApp] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -157,6 +158,14 @@ export default function AdminBusinessDetail() {
       setConfirmClearWhatsApp(true)
       return
     }
+    if (
+      phone &&
+      whatsAppConfig?.linked_business_name &&
+      whatsAppConfig.linked_business_name !== business.name
+    ) {
+      setConfirmReassignWhatsApp(true)
+      return
+    }
     await persistWhatsAppCredentials(phone, waba)
   }
 
@@ -219,6 +228,13 @@ export default function AdminBusinessDetail() {
               ? 'Credenciales Meta disponibles en el backend'
               : 'Faltan credenciales Meta en el backend'}
           </div>}
+          {whatsAppConfig?.linked_business_name && (
+            <p className="text-sm text-muted-foreground" role="note">
+              {whatsAppConfig.linked_business_name === business.name
+                ? 'El número compartido del dueño está asignado a este negocio.'
+                : `El número compartido del dueño está asignado a ${whatsAppConfig.linked_business_name}. Si lo guardas aquí, se moverá a este negocio y dejará de atender el anterior.`}
+            </p>
+          )}
           {whatsAppError && <ErrorState message={whatsAppError} />}
           <form onSubmit={(event) => void saveWhatsAppConfig(event)} className="space-y-4">
             <div className="grid gap-4 md:grid-cols-2">
@@ -264,6 +280,22 @@ export default function AdminBusinessDetail() {
       title="¿Quitar credenciales de WhatsApp?"
       message="El negocio dejará de recibir y enviar mensajes por WhatsApp hasta que vuelvas a configurar sus credenciales."
       confirmText="Sí, quitar credenciales"
+      cancelText="Cancelar"
+      isLoading={whatsAppSaving}
+    />
+    <ConfirmationModal
+      isOpen={confirmReassignWhatsApp}
+      onClose={() => setConfirmReassignWhatsApp(false)}
+      onConfirm={() => {
+        setConfirmReassignWhatsApp(false)
+        void persistWhatsAppCredentials(
+          whatsAppForm.whatsapp_phone_number_id.trim(),
+          whatsAppForm.waba_id.trim(),
+        )
+      }}
+      title="¿Mover WhatsApp a este negocio?"
+      message={`El número dejará de atender ${whatsAppConfig?.linked_business_name || 'el negocio anterior'} y quedará asignado a ${business?.name || 'este negocio'}. El cambio se registrará en la auditoría.`}
+      confirmText="Mover vínculo"
       cancelText="Cancelar"
       isLoading={whatsAppSaving}
     />

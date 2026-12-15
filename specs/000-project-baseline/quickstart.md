@@ -4,7 +4,7 @@
 
 - Docker y Docker Compose.
 - Variables en `.env` en la raíz del repo.
-- Credenciales externas solo si se probarán canales reales: OpenAI, Meta WhatsApp, Telegram, SMTP, ngrok.
+- Credenciales externas solo si se probarán canales reales: OpenAI, Meta WhatsApp, SMTP y ngrok. Telegram está pausado en esta fase.
 
 ## Levantar Stack Local
 
@@ -31,9 +31,9 @@ y volvé a levantar el stack.
 Requisitos en `.env` en la raíz:
 
 - `AUTO_TOKEN_NGROK` (token de [ngrok](https://dashboard.ngrok.com/))
-- `TELEGRAM_BOT_TOKEN` si vas a ejecutar `./scripts/telegram-webhook-sync.sh`
+- WhatsApp: configura el callback de Meta para la URL pública del túnel si vas a probar mensajes reales.
 
-Todo en uno (stack + túnel + registro de webhook de Telegram):
+Stack y túnel:
 
 ```bash
 ./scripts/dev-stack-with-ngrok.sh
@@ -44,10 +44,9 @@ O manual:
 ```bash
 docker compose up -d --build
 docker compose --profile ngrok up -d
-./scripts/telegram-webhook-sync.sh
 ```
 
-El perfil ngrok expone Nginx, por lo que rutas como `/api` y `/webhooks/*` pasan por el proxy. Inspector del túnel: `http://127.0.0.1:4040`.
+El perfil ngrok expone Nginx, por lo que rutas como `/api` y `/webhooks/*` pasan por el proxy. Inspector del túnel: `http://127.0.0.1:4040`. Telegram permanece desactivado salvo que se reactive explícitamente con `TELEGRAM_ENABLED=true`.
 
 ## Tests Útiles
 

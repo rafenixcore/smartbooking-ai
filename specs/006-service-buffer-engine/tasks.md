@@ -10,7 +10,7 @@
 
 - [x] T001 Agregar `buffer_minutes = Column(Integer, nullable=False, default=0)` a la clase `Service` en `app/models.py`.
 - [x] T002 Generar migración Alembic: `alembic revision --autogenerate -m "add_buffer_minutes_to_services"`. Verificar que el SQL generado es `ALTER TABLE services ADD COLUMN buffer_minutes INTEGER NOT NULL DEFAULT 0`.
-- [ ] T003 Ejecutar migración en DB de desarrollo: `alembic upgrade head`. Verificar que no hay errores y servicios existentes tienen `buffer_minutes = 0`.
+- [x] T003 Ejecutar migración en DB de desarrollo: `alembic upgrade head`. Verificar que no hay errores y servicios existentes tienen `buffer_minutes = 0`. **Verificado (2026-12-14):** PostgreSQL 16 local descartable; se aplicó Alembic hasta `a1b2c3d4e5f6`, se creó un servicio previo, `b2c3d4e5f6a7` le asignó `buffer_minutes=0` y creó su restricción; `upgrade head` terminó en `ca1300000001` conservando el valor. No se conectó a Neon ni a producción; instancia y datos locales eliminados.
 - [x] T004 [P] Test de migración: `test_service_model_has_buffer_minutes_field`, `test_buffer_minutes_default_is_zero`.
 
 **Checkpoint**: Tests T004 pasan. Migración aplicada.
@@ -37,7 +37,7 @@
 ## Phase 3: Disponibilidad
 
 **Objetivo**: `get_availability()` pasa `buffer_minutes` al motor y respeta el buffer de citas existentes.
-**Checkpoint**: Cita existente a las 9:00 con buffer=10 bloquea hasta las 9:40 en la disponibilidad generada.
+**Checkpoint**: Cita existente a las 9:00 con buffer=10 bloquea hasta las 9:40; el próximo inicio ofrecido sigue el incremento del negocio (9:40 con paso 10, 9:45 con paso 15).
 
 - [x] T008 Actualizar `get_availability()` en `app/services/db_service.py`: pasar `buffer_minutes=service.buffer_minutes` a `build_slots()`.
 - [x] T009 Actualizar el `select` de citas existentes en `get_availability()` para incluir `Service.buffer_minutes` en el JOIN.
@@ -84,7 +84,7 @@
 ## Phase 6: Validación Final
 
 - [x] T020 Correr suite completa: `python -m pytest tests/ -v` — todos los tests pasan, sin regresiones.
-- [x] T021 Verificar en Telegram: servicio con `buffer=10`, corte a las 9:00 → siguiente slot disponible a las 9:40 (no 9:30).
+- [x] T021 Verificar en Telegram: servicio con `buffer=10`, cita a las 9:00 bloquea hasta las 9:40; el siguiente inicio es 9:45 con el incremento 15 por defecto, nunca 9:30.
 - [x] T022 Verificar en panel web: guardar servicio con buffer → campo persiste → disponibilidad en bot refleja el cambio.
 - [x] T023 [P] Actualizar `spec.md` con diferencias de comportamiento implementadas.
 

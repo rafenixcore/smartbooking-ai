@@ -57,6 +57,25 @@ def test_owner_route_selects_appointment_detail_from_agenda_state():
     )
 
 
+def test_owner_agenda_pages_can_be_navigated_without_confusing_selection():
+    context = {
+        "state": "owner_agenda_list",
+        "pending_data": {"owner_agenda": [{"id": 1}], "owner_agenda_has_next": True},
+    }
+    assert route_owner_command("8", context) == OwnerRouteDecision(
+        "agenda_page", option="next", reason="agenda_next_page"
+    )
+    assert route_owner_command("7", context) == OwnerRouteDecision(
+        "agenda_page", option="previous", reason="agenda_previous_page"
+    )
+
+
+def test_owner_agenda_page_indicates_more_and_previous_pages():
+    response = format_agenda_response("Próximas citas", [{"local_time": "9:00 AM", "customer_name": "Ana", "customer_phone": "", "service_name": "Consulta", "status_label": "confirmada", "price": 100}], offset=20, has_next=True)
+    assert "7) Citas anteriores" in response
+    assert "8) Más citas" in response
+
+
 def test_owner_route_expires_active_session_after_30_minutes():
     context = {
         "state": "viewing_agenda",

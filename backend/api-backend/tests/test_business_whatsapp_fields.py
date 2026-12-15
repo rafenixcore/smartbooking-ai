@@ -1,6 +1,5 @@
 """
-Registro del tenant WhatsApp: Business acepta/exponen whatsapp_phone_number_id,
-waba_id y config_json vía PATCH/GET; duplicados → 409; ids vacíos → None.
+Los identificadores técnicos de WhatsApp los administra la plataforma, no el dueño.
 """
 from datetime import datetime
 
@@ -9,8 +8,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
-from app.api.businesses import create_business, get_business, update_business
-from app.models import BusinessMembership
+from app.api.businesses import update_business
 from app.schemas import BusinessCreate, BusinessOut, BusinessUpdate
 
 
@@ -19,6 +17,9 @@ class _ScalarResult:
         self.value = value
 
     def first(self):
+        return self.value
+
+    def all(self):
         return self.value
 
 
@@ -43,6 +44,10 @@ class _FakeBusiness:
         self.created_at = datetime(2026, 1, 1)
         self.name = "Negocio existente"
         self.phone_number = "8095551111"
+        self.min_booking_notice_minutes = None
+        self.max_booking_advance_days = None
+        self.timezone = "America/Santo_Domingo"
+        self.address = None
         self.is_active = True
         self.onboarding_completed_at = datetime(2026, 1, 1)
         for key, value in kwargs.items():
@@ -52,14 +57,23 @@ class _FakeBusiness:
 class _FakeDb:
     """business=None → el owner no tiene negocio (create pasa); pasar uno para update/get."""
 
-    def __init__(self, business=None, commit_error=None):
+    def __init__(self, business=None, commit_error=None, execute_values=None):
         self.business = business
         self.commit_error = commit_error
         self.committed = False
         self.added = []
+        self.execute_values = list(execute_values or [])
+        self.execute_count = 0
 
     async def execute(self, *_args, **_kwargs):
-        return _ExecuteResult(self.business)
+        if self.execute_values:
+            value = self.execute_values.pop(0)
+            return _ExecuteResult(value)
+        self.execute_count += 1
+        return _ExecuteResult(self.business if self.execute_count == 1 else None)
+
+    async def scalar(self, *_args, **_kwargs):
+        return _FakeOwner()
 
     def add(self, item):
         self.added.append(item)
@@ -80,106 +94,124 @@ class _FakeDb:
 
 
 @pytest.mark.asyncio
-async def test_update_business_accepts_whatsapp_fields():
-    db = _FakeDb(business=_FakeBusiness())
+async def test_update_business_preserves_legacy_business_category():
+    db = _FakeDb(business=_FakeBusiness(category="beauty_salon"))
 
     updated = await update_business(
         1,
-        BusinessUpdate(
-            whatsapp_phone_number_id="WBID_001",
-            waba_id="WABA_001",
-            config_json={"wa_template": "appointment_reminder"},
-        ),
+        BusinessUpdate(description="Atención con cita previa"),
         db=db,
         current_owner=_FakeOwner(),
     )
 
-    assert updated.whatsapp_phone_number_id == "WBID_001"
-    assert updated.waba_id == "WABA_001"
-    assert updated.config_json == {"wa_template": "appointment_reminder"}
+    assert updated.category == "beauty_salon"
     assert db.committed is True
 
 
 @pytest.mark.asyncio
-async def test_create_business_persists_whatsapp_fields():
-    db = _FakeDb(business=None)
-
-    created = await create_business(
-        BusinessCreate(
-            name="Demo",
-            phone_number="8095551111",
-            whatsapp_phone_number_id="WBID_002",
-            waba_id="WABA_002",
-        ),
-        db=db,
-        current_owner=_FakeOwner(),
-    )
-
-    assert db.added[0].whatsapp_phone_number_id == "WBID_002"
-    assert db.added[0].waba_id == "WABA_002"
-    assert isinstance(db.added[1], BusinessMembership)
-    assert db.added[1].business_id == db.added[0].id
-    assert db.added[1].user_id == _FakeOwner.id
-    assert db.added[1].role == "owner"
-
-
-@pytest.mark.asyncio
-async def test_update_business_cleans_blank_wa_ids_to_none():
-    db = _FakeDb(business=_FakeBusiness())
-
-    updated = await update_business(
-        1,
-        BusinessUpdate(whatsapp_phone_number_id="   ", waba_id=""),
-        db=db,
-        current_owner=_FakeOwner(),
-    )
-
-    assert updated.whatsapp_phone_number_id is None
-    assert updated.waba_id is None
-
-
-@pytest.mark.asyncio
-async def test_update_business_rejects_wa_id_over_64_chars():
-    with pytest.raises(ValidationError):
-        BusinessUpdate(whatsapp_phone_number_id="W" * 65)
-
-
-@pytest.mark.asyncio
-async def test_update_business_duplicate_wa_id_returns_409():
+async def test_address_change_with_future_appointments_requires_per_appointment_decision():
     db = _FakeDb(
-        business=_FakeBusiness(),
-        commit_error=IntegrityError("stmt", {}, Exception("dup")),
+        business=_FakeBusiness(address="Calle anterior"),
+        execute_values=[
+            _FakeBusiness(address="Calle anterior"),
+            [type("Appointment", (), {
+                "id": 8,
+                "date": datetime(2026, 12, 1),
+                "service_name_snapshot": "Consulta",
+                "location_address_snapshot": "Calle anterior",
+                "location_source": "new_agreed",
+            })()],
+        ],
     )
 
     with pytest.raises(HTTPException) as exc:
         await update_business(
             1,
-            BusinessUpdate(whatsapp_phone_number_id="WBID_DUP"),
+            BusinessUpdate(address="Calle nueva"),
             db=db,
             current_owner=_FakeOwner(),
         )
 
     assert exc.value.status_code == 409
+    assert exc.value.detail["reason"] == "address_review_required"
+    assert db.committed is False
 
 
 @pytest.mark.asyncio
-async def test_get_business_exposes_whatsapp_fields():
-    db = _FakeDb(
-        business=_FakeBusiness(
-            whatsapp_phone_number_id="WBID_001",
-            waba_id="WABA_001",
-            config_json={"wa_template": "appointment_reminder"},
-        )
+async def test_address_change_applies_only_explicitly_selected_appointment_snapshots():
+    appointment = type("Appointment", (), {
+        "id": 8,
+        "date": datetime(2026, 12, 1),
+        "service_name_snapshot": "Consulta",
+        "location_address_snapshot": "Calle anterior",
+        "location_source": "new_agreed",
+    })()
+    business = _FakeBusiness(address="Calle anterior")
+    db = _FakeDb(business=business, execute_values=[business, [appointment]])
+
+    updated = await update_business(
+        1,
+        BusinessUpdate(address="Calle nueva", address_appointment_decisions={8: "use_new_address"}),
+        db=db,
+        current_owner=_FakeOwner(),
     )
 
-    result = await get_business(1, db=db, current_owner=_FakeOwner())
+    assert updated.address == "Calle nueva"
+    assert appointment.location_address_snapshot == "Calle nueva"
+    assert appointment.location_source == "owner_updated"
+    assert db.committed is True
 
-    assert result.whatsapp_phone_number_id == "WBID_001"
-    assert result.waba_id == "WABA_001"
-    assert result.config_json == {"wa_template": "appointment_reminder"}
+
+@pytest.mark.asyncio
+async def test_timezone_change_is_blocked_while_future_active_appointments_exist():
+    db = _FakeDb(
+        business=_FakeBusiness(timezone="America/Santo_Domingo"),
+        execute_values=[_FakeBusiness(timezone="America/Santo_Domingo"), 42],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await update_business(
+            1,
+            BusinessUpdate(timezone="America/New_York"),
+            db=db,
+            current_owner=_FakeOwner(),
+        )
+
+    assert exc.value.status_code == 409
+    assert "citas futuras activas" in exc.value.detail
+    assert db.committed is False
 
 
-def test_business_out_serializes_whatsapp_fields():
+@pytest.mark.asyncio
+async def test_timezone_change_is_allowed_after_future_appointments_are_resolved():
+    db = _FakeDb(business=_FakeBusiness(timezone="America/Santo_Domingo"))
+
+    updated = await update_business(
+        1,
+        BusinessUpdate(timezone="America/New_York"),
+        db=db,
+        current_owner=_FakeOwner(),
+    )
+
+    assert updated.timezone == "America/New_York"
+    assert db.committed is True
+
+
+def test_owner_business_schemas_reject_meta_identifiers():
+    with pytest.raises(ValidationError):
+        BusinessCreate(name="Demo", phone_number="8095551111", whatsapp_phone_number_id="123")
+    with pytest.raises(ValidationError):
+        BusinessUpdate(whatsapp_phone_number_id="123", waba_id="456")
+
+
+def test_business_timezone_is_configurable_and_validated_as_iana():
+    assert BusinessCreate(name="Clinic", phone_number="8095551010", timezone="America/New_York").timezone == "America/New_York"
+    assert BusinessUpdate(timezone="Europe/Madrid").timezone == "Europe/Madrid"
+    with pytest.raises(ValidationError):
+        BusinessUpdate(timezone="Not/A_Timezone")
+
+
+def test_business_out_does_not_serialize_meta_identifiers():
     out = BusinessOut.model_validate(
         _FakeBusiness(
             name="Demo",
@@ -190,6 +222,6 @@ def test_business_out_serializes_whatsapp_fields():
         )
     )
 
-    assert out.whatsapp_phone_number_id == "WBID_001"
-    assert out.waba_id == "WABA_001"
+    assert "whatsapp_phone_number_id" not in out.model_dump()
+    assert "waba_id" not in out.model_dump()
     assert out.config_json == {"wa_template": "appointment_reminder"}

@@ -1,6 +1,7 @@
 import html
 import logging
 from datetime import datetime, timedelta, timezone
+from sqlalchemy import func
 from sqlalchemy.future import select
 from app.config import config
 from app.core.database import AsyncSessionLocal
@@ -18,25 +19,20 @@ REMINDER_CADENCE_MINUTES = 15
 
 
 def _reminder_windows(now: datetime) -> dict:
-    """Ventanas de 24h y 2h (ancho = cadencia ±15 min) en el convenio wall-clock-as-UTC."""
+    """Ventana del aviso único de aproximadamente 24h (cadencia ±15 min)."""
     return {
         "start_24h": now + timedelta(hours=23, minutes=60 - REMINDER_CADENCE_MINUTES),
         "end_24h": now + timedelta(hours=24, minutes=REMINDER_CADENCE_MINUTES),
-        "start_2h": now + timedelta(hours=1, minutes=60 - REMINDER_CADENCE_MINUTES),
-        "end_2h": now + timedelta(hours=2, minutes=REMINDER_CADENCE_MINUTES),
     }
 
 async def process_appointment_reminders():
-    """Send 24h and 2h reminders (precisión ±15 min, convenio wall-clock-as-UTC)."""
+    """Send one reminder about 24 hours before the appointment."""
     logger.info("Running appointment reminders job...")
     now = db_service._upcoming_now()
     windows = _reminder_windows(now)
 
     async with AsyncSessionLocal() as db:
-        # 24h reminders
         await _send_window_reminders(db, windows["start_24h"], windows["end_24h"], "24h", "reminder_24h_sent")
-        # 2h reminders
-        await _send_window_reminders(db, windows["start_2h"], windows["end_2h"], "2h", "reminder_2h_sent")
 
 
 async def _send_window_reminders(db, window_start, window_end, label, flag_attr):
@@ -49,7 +45,8 @@ async def _send_window_reminders(db, window_start, window_end, label, flag_attr)
             Appointment.status.in_(["P", "C"]),
             Appointment.date >= window_start,
             Appointment.date <= window_end,
-            getattr(Appointment, flag_attr) == False,
+            func.coalesce(Appointment.reminder_sent_version, 0) < Appointment.reminder_version,
+            Business.is_active.is_(True),
         )
     )
     for appt, customer, service, business in result.all():
@@ -95,11 +92,13 @@ async def _attempt_send(db, appt, flag_attr, label, chat_desc, send_fn, *, ledge
                     # dejar el flag en falso y provocar otro recordatorio.
                     logger.exception("reminder_ledger_failed appt=%s", appt.id)
             setattr(appt, flag_attr, True)
+            appt.reminder_sent_version = int(getattr(appt, "reminder_version", 1) or 1)
     except WhatsAppAPIError as e:
         if e.code == 133010:
             # Número no registrado en WhatsApp: nunca llegará; marcar el flag
             # para no reintentar eternamente cada 15 min.
             setattr(appt, flag_attr, True)
+            appt.reminder_sent_version = int(getattr(appt, "reminder_version", 1) or 1)
             logger.info("reminder_wa_unregistered appt=%s phone=%s", appt.id, chat_desc)
             try:
                 await db.commit()

@@ -33,11 +33,13 @@ class Owner(Base):
     email_verified = Column(Boolean, default=False, nullable=False)
     is_active = Column(Boolean, nullable=False, server_default=text("true"))
     access_revoked_at = Column(DateTime(timezone=True), nullable=True)
+    travel_minutes = Column(Integer, nullable=True)
     verification_token = Column(String, nullable=True)
     verification_token_expires_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
 
     businesses = relationship("Business", back_populates="owner", cascade="all, delete")
+    whatsapp_binding = relationship("OwnerWhatsAppBinding", back_populates="owner", uselist=False, cascade="all, delete-orphan")
     refresh_tokens = relationship(
         "RefreshToken", back_populates="owner", cascade="all, delete-orphan"
     )
@@ -67,8 +69,8 @@ class Business(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False)
-    phone_number = Column(String, unique=True, nullable=False)  # Business Contact Number
-    whatsapp_phone_number_id = Column(String, unique=True, nullable=True)  # Meta Phone Number ID
+    phone_number = Column(String, nullable=False, index=True)  # Business Contact Number; may repeat across businesses
+    whatsapp_phone_number_id = Column(String, unique=True, nullable=True)  # Legacy anchor; owner binding is canonical
     waba_id = Column(String, nullable=True, index=True)  # Shared Meta WhatsApp account identifier
     config_json = Column(JSON, nullable=True)  # Config per-tenant (plantilla, políticas, etc.)
     category = Column(String, nullable=True)
@@ -79,6 +81,9 @@ class Business(Base):
     is_active = Column(Boolean, default=True)
     daily_notification_enabled = Column(Boolean, default=True)
     timezone = Column(String, nullable=True, default="America/Santo_Domingo")
+    min_booking_notice_minutes = Column(Integer, nullable=True)
+    max_booking_advance_days = Column(Integer, nullable=True)
+    appointment_start_increment_minutes = Column(Integer, nullable=False, default=15, server_default=text("15"))
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     telegram_invite_token = Column(String, unique=True, nullable=True, index=True)
     telegram_first_contact_at = Column(DateTime(timezone=True), nullable=True)
@@ -107,6 +112,46 @@ class Business(Base):
     memberships = relationship("BusinessMembership", back_populates="business")
     message_events = relationship("MessageEvent", back_populates="business")
     message_cost_records = relationship("MessageCostRecord", back_populates="business")
+
+
+class OwnerWhatsAppBinding(Base):
+    __tablename__ = "owner_whatsapp_bindings"
+    __table_args__ = (
+        UniqueConstraint("phone_number_id", name="uq_owner_whatsapp_bindings_phone_number_id"),
+        CheckConstraint("version > 0", name="ck_owner_whatsapp_bindings_version_positive"),
+    )
+
+    owner_id = Column(Integer, ForeignKey("owners.id", ondelete="CASCADE"), primary_key=True)
+    phone_number_id = Column(String, nullable=False)
+    waba_id = Column(String, nullable=True)
+    anchor_business_id = Column(Integer, ForeignKey("businesses.id", ondelete="SET NULL"), nullable=True)
+    version = Column(Integer, nullable=False, server_default=text("1"))
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    owner = relationship("Owner", back_populates="whatsapp_binding")
+
+
+class OwnerWhatsAppConversationState(Base):
+    __tablename__ = "owner_whatsapp_conversation_states"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id", "phone_number", name="uq_owner_whatsapp_conversation_sender"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    owner_id = Column(
+        Integer, ForeignKey("owners.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    phone_number = Column(String, nullable=False)
+    selected_business_id = Column(
+        Integer, ForeignKey("businesses.id", ondelete="SET NULL"), nullable=True
+    )
+    binding_version = Column(Integer, nullable=False)
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
 
 
 class PlatformAdmin(Base):
@@ -156,6 +201,31 @@ class PlatformLoginAttempt(Base):
     email_hash = Column(String(64), nullable=False)
     ip_hash = Column(String(64), nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class OwnerLoginAttempt(Base):
+    __tablename__ = "owner_login_attempts"
+    __table_args__ = (
+        Index("ix_owner_login_attempts_email_time", "email_hash", "created_at"),
+        Index("ix_owner_login_attempts_ip_time", "ip_hash", "created_at"),
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    email_hash = Column(String(64), nullable=False)
+    ip_hash = Column(String(64), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class RateLimitCounter(Base):
+    __tablename__ = "rate_limit_counters"
+    __table_args__ = (
+        Index("ix_rate_limit_counters_updated_at", "updated_at"),
+    )
+
+    key_hash = Column(String(64), primary_key=True)
+    window_start = Column(DateTime(timezone=True), nullable=False)
+    count = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class BusinessMembership(Base):
@@ -401,7 +471,7 @@ class ScheduleRule(Base):
     __tablename__ = "schedule_rules"
 
     id = Column(Integer, primary_key=True, index=True)
-    day_of_week = Column(Integer, nullable=False) # 0: Monday, 6: Sunday
+    day_of_week = Column(Integer, nullable=False) # 0: Sunday, 6: Saturday
     start_time = Column(Time, nullable=False)
     end_time = Column(Time, nullable=False)
     is_available = Column(Boolean, default=True)
@@ -431,6 +501,7 @@ class ScheduleException(Base):
     start_time = Column(Time, nullable=True)
     end_time = Column(Time, nullable=True)
     reason = Column(String, nullable=True)
+    resolution_json = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     updated_at = Column(
         DateTime(timezone=True),
@@ -457,6 +528,7 @@ class Service(Base):
     buffer_minutes = Column(Integer, nullable=False, default=0)
     price = Column(Float, nullable=False, default=0.0)
     is_active = Column(Boolean, default=True)
+    buffer_configured = Column(Boolean, nullable=False, default=True, server_default=text("false"))
 
     business_id = Column(Integer, ForeignKey("businesses.id"))
     business = relationship("Business", back_populates="services")
@@ -469,6 +541,7 @@ class Customer(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=True) # Sometimes we just have the phone
     phone_number = Column(String, index=True, nullable=False)
+    is_active = Column(Boolean, nullable=False, default=True, server_default=text("true"))
     
     business_id = Column(Integer, ForeignKey("businesses.id"))
     business = relationship("Business", back_populates="customers")
@@ -479,15 +552,27 @@ class Customer(Base):
 class Appointment(Base):
     __tablename__ = "appointments"
     __table_args__ = (
-        UniqueConstraint("service_id", "date", name="uq_appointment_service_datetime"),
+        CheckConstraint("status IN ('P', 'C', 'A', 'D')", name="ck_appointments_status_closed"),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     date = Column(DateTime(timezone=True), nullable=False)
-    status = Column(String, default="P") # P: Pending, C: Confirmed, A: Canceled, D: Done
+    status = Column(String(1), default="P", nullable=False) # P: Pending, C: Confirmed, A: Canceled, D: Done
     reminder_24h_sent = Column(Boolean, default=False)
     reminder_2h_sent = Column(Boolean, default=False)
+    reminder_version = Column(Integer, nullable=False, default=1, server_default="1")
+    reminder_sent_version = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    # Immutable terms communicated for this booking; NULL legacy values remain unverified.
+    service_name_snapshot = Column(String, nullable=True)
+    duration_minutes_snapshot = Column(Integer, nullable=True)
+    buffer_minutes_snapshot = Column(Integer, nullable=True)
+    price_snapshot = Column(Float, nullable=True)
+    terms_source = Column(String, nullable=False, default="legacy_unknown", server_default=text("'legacy_unknown'"))
+    location_address_snapshot = Column(Text, nullable=True)
+    location_source = Column(String, nullable=False, default="legacy_unknown", server_default=text("'legacy_unknown'"))
+    operational_interval_confirmed = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     business_id = Column(Integer, ForeignKey("businesses.id"))
     business = relationship("Business", back_populates="appointments")
@@ -497,6 +582,42 @@ class Appointment(Base):
 
     service_id = Column(Integer, ForeignKey("services.id"))
     service = relationship("Service", back_populates="appointments")
+
+
+class AppointmentStatusEvent(Base):
+    __tablename__ = "appointment_status_events"
+    __table_args__ = (
+        CheckConstraint("previous_status IN ('P', 'C', 'A', 'D')", name="ck_appointment_status_events_previous"),
+        CheckConstraint("next_status IN ('P', 'C', 'A', 'D')", name="ck_appointment_status_events_next"),
+        Index("ix_appointment_status_events_business_created", "business_id", "created_at"),
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    # Keep the identifier without an FK so a legacy hard-delete cannot erase the audit trail.
+    appointment_id = Column(Integer, nullable=False, index=True)
+    business_id = Column(Integer, ForeignKey("businesses.id", ondelete="RESTRICT"), nullable=False)
+    owner_id = Column(Integer, ForeignKey("owners.id", ondelete="RESTRICT"), nullable=False)
+    previous_status = Column(String(1), nullable=False)
+    next_status = Column(String(1), nullable=False)
+    actor_source = Column(String(32), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AppointmentOccupancy(Base):
+    """Active owner-calendar interval; PostgreSQL also excludes overlapping rows."""
+
+    __tablename__ = "appointment_occupancies"
+    __table_args__ = (
+        UniqueConstraint("appointment_id", name="uq_appointment_occupancy_appointment"),
+        CheckConstraint("start_at < end_at", name="ck_appointment_occupancy_positive_interval"),
+        Index("ix_appointment_occupancies_owner_start", "owner_id", "start_at"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    appointment_id = Column(Integer, ForeignKey("appointments.id", ondelete="CASCADE"), nullable=False)
+    owner_id = Column(Integer, ForeignKey("owners.id", ondelete="CASCADE"), nullable=False)
+    start_at = Column(DateTime(timezone=True), nullable=False)
+    end_at = Column(DateTime(timezone=True), nullable=False)
 
 class WaitlistEntry(Base):
     __tablename__ = "waitlist_entries"
@@ -510,6 +631,27 @@ class WaitlistEntry(Base):
 
     customer_id = Column(Integer, ForeignKey("customers.id"))
     customer = relationship("Customer", back_populates="waitlist_entries")
+
+
+class CustomerMergeEvent(Base):
+    __tablename__ = "customer_merge_events"
+    __table_args__ = (
+        CheckConstraint("source_customer_id <> primary_customer_id", name="ck_customer_merge_distinct_records"),
+        Index("ix_customer_merge_events_business_created", "business_id", "created_at"),
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    business_id = Column(Integer, ForeignKey("businesses.id", ondelete="RESTRICT"), nullable=False)
+    owner_id = Column(Integer, ForeignKey("owners.id", ondelete="RESTRICT"), nullable=False)
+    primary_customer_id = Column(Integer, ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
+    source_customer_id = Column(Integer, ForeignKey("customers.id", ondelete="RESTRICT"), nullable=False)
+    primary_name_before = Column(String, nullable=True)
+    primary_name_after = Column(String, nullable=True)
+    source_name_snapshot = Column(String, nullable=True)
+    source_phone_snapshot = Column(String, nullable=False)
+    moved_appointment_ids = Column(JSON, nullable=False)
+    moved_waitlist_ids = Column(JSON, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 class ConversationState(Base):
     __tablename__ = "conversation_states"
@@ -547,3 +689,39 @@ class ProcessedChannelEvent(Base):
 
     business_id = Column(Integer, ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False)
     business = relationship("Business", back_populates="processed_channel_events")
+
+
+class InboundChannelEvent(Base):
+    """Recoverable WhatsApp request, keyed before the client selects a business."""
+
+    __tablename__ = "inbound_channel_events"
+    __table_args__ = (
+        UniqueConstraint("channel", "provider_event_id", name="uq_inbound_channel_event_provider"),
+        CheckConstraint(
+            "status IN ('processing', 'retryable', 'completed', 'delivery_unknown')",
+            name="ck_inbound_channel_event_status",
+        ),
+        CheckConstraint(
+            "send_status IN ('none', 'prepared', 'sending', 'sent', 'unknown')",
+            name="ck_inbound_channel_event_send_status",
+        ),
+    )
+
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
+    channel = Column(String(32), nullable=False)
+    provider_event_id = Column(String(255), nullable=False)
+    owner_id = Column(Integer, ForeignKey("owners.id", ondelete="RESTRICT"), nullable=True)
+    business_id = Column(Integer, ForeignKey("businesses.id", ondelete="SET NULL"), nullable=True)
+    phone_number_id = Column(String(255), nullable=False)
+    sender_hash = Column(String(64), nullable=False)
+    status = Column(String(24), nullable=False, server_default=text("'processing'"))
+    send_status = Column(String(16), nullable=False, server_default=text("'none'"))
+    lease_until = Column(DateTime(timezone=True), nullable=True)
+    attempts = Column(Integer, nullable=False, server_default=text("1"))
+    effect_kind = Column(String(32), nullable=True)
+    effect_result = Column(JSON, nullable=True)
+    reply_payload = Column(JSON, nullable=True)
+    context_snapshot = Column(JSON, nullable=True)
+    provider_response_id = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

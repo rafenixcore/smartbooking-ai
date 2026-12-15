@@ -27,7 +27,6 @@ from datetime import date as date_type
 from datetime import datetime
 from typing import Dict, List, Optional
 
-from app.config import config
 from app.core.response_builder import BotReply, KeyboardRow
 from app.utils.conversation_routing import guided_menu
 
@@ -82,8 +81,6 @@ def guided_menu_short(customer_name: str = "", *, returning: bool = False) -> st
     else:
         lead = "¡Hola! 👋"
     parts = [f"{lead}\n\n", "Elegí una opción:"]
-    if config.ai_enabled:
-        parts.append('\n\nTambién podés escribir tu pedido directo (ej. "quiero cita mañana 10am").')
     return "".join(parts)
 
 
@@ -274,6 +271,8 @@ _CALLBACK_PATTERNS: List[tuple] = [
     ("slots_page", re.compile(r"^slots_page_(\d+)$")),
     ("month", re.compile(r"^month_(\d+)$")),
     ("month_browse", re.compile(r"^(month_browse)$")),
+    ("month_next", re.compile(r"^(month_next)$")),
+    ("month_previous", re.compile(r"^(month_previous)$")),
     ("week", re.compile(r"^week_(\d+)$")),
     ("cancel_appt", re.compile(r"^cancel_appt_(\d+)$")),
     ("modify_appt", re.compile(r"^modify_appt_(\d+)$")),

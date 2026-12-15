@@ -12,7 +12,7 @@ Scheduler       -> Service        -> Database/Provider
 
 The main rule is separation of delivery mechanics from business decisions:
 
-- WhatsApp and Telegram receive/send messages.
+- WhatsApp receives/sends messages. Telegram code is retained but its inbound and outbound paths are paused by default.
 - Routers decide deterministic navigation.
 - Orchestrator coordinates conversation state and NLU.
 - Handlers execute business flows.
@@ -22,7 +22,7 @@ The main rule is separation of delivery mechanics from business decisions:
 
 ### Channel Adapter
 
-WhatsApp and Telegram are adapters. They should normalize inbound messages and send outbound responses, but they should not contain booking, owner, menu or metrics business rules.
+Channel adapters normalize inbound messages and send outbound responses, but they should not contain booking, owner, menu or metrics business rules. WhatsApp is active. Telegram is dormant while `TELEGRAM_ENABLED` is false; its historical adapter and data remain available for a future reactivation spec.
 
 Examples:
 
@@ -90,7 +90,7 @@ When uncertain or failing:
 
 Webhook retries must not repeat critical actions. The MVP production strategy is PostgreSQL-backed idempotency on Railway:
 
-- `processed_channel_events` stores processed WhatsApp/Telegram event ids.
+- `processed_channel_events` stores processed WhatsApp/Telegram event ids, including historical Telegram events.
 - A unique constraint on `channel`, `business_id`, `user_key`, `event_id` is the source of truth.
 - Insert success means process the event; duplicate insert means return `ok` and skip mutation.
 - Redis is not required for this MVP concern.

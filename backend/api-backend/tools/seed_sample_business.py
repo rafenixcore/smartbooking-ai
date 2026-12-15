@@ -1,7 +1,7 @@
 """
-Crea dueño + negocio Barbería La Excelencia (servicios, horario, token Telegram).
+Crea dueño + negocio de ejemplo (servicios, horario, token Telegram).
 Uso (desde api-backend/):
-  DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5435/smartbooking python tools/seed_barberia_excelencia.py
+  DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5435/smartbooking python tools/seed_sample_business.py
 """
 import asyncio
 import os
@@ -19,11 +19,11 @@ from app.models import Business, Owner, ScheduleRule, Service
 from app.services.telegram_link_service import generate_invite_token
 
 
-OWNER_EMAIL = "barberia.excelencia.demo@local.test"
+OWNER_EMAIL = "negocio.demo@local.test"
 OWNER_PASSWORD = "ExcelenciaDemo2026!"
-OWNER_NAME = "Dueño Barbería La Excelencia"
+OWNER_NAME = "Dueño del negocio demo"
 
-BUSINESS_NAME = "Barbería La Excelencia"
+BUSINESS_NAME = "Negocio Demo"
 BUSINESS_PHONE = "+18295553005"
 ADDRESS = "30 de Junio, Plaza Iberoamérica, local 305"
 
@@ -33,10 +33,9 @@ DAY_START = time(9, 0)
 DAY_END = time(21, 0)
 
 SERVICES = [
-    ("Corte", 600.0, 30),
-    ("Cerquillos", 400.0, 20),
-    ("Cejas", 100.0, 15),
-    ("Afeitada", 200.0, 20),
+    ("Servicio inicial", 600.0, 30),
+    ("Servicio extendido", 900.0, 45),
+    ("Consulta", 400.0, 30),
 ]
 
 
@@ -74,8 +73,7 @@ async def main() -> None:
                 name=BUSINESS_NAME,
                 phone_number=BUSINESS_PHONE,
                 address=ADDRESS,
-                description="Barbería — cortes, cerquillos, cejas y afeitada.",
-                category="barbershop",
+                description="Servicios con reserva de cita.",
                 owner_id=owner.id,
                 telegram_invite_token=generate_invite_token(),
             )
@@ -86,7 +84,7 @@ async def main() -> None:
         else:
             business.address = ADDRESS
             business.phone_number = BUSINESS_PHONE
-            business.description = "Barbería — cortes, cerquillos, cejas y afeitada."
+            business.description = "Servicios con reserva de cita."
             if not business.telegram_invite_token:
                 business.telegram_invite_token = generate_invite_token()
             await db.commit()

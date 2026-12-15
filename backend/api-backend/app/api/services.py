@@ -49,7 +49,7 @@ async def create_service(business_id: int, service_in: ServiceCreate, db: AsyncS
         
     data = service_in.model_dump()
     _validate_service_timing(data)
-    new_service = Service(**data, business_id=business_id)
+    new_service = Service(**data, business_id=business_id, buffer_configured=True)
     db.add(new_service)
     await db.commit()
     await db.refresh(new_service)
@@ -118,6 +118,8 @@ async def update_service(
     for key, value in service_in.items():
         if key in allowed_fields:
             setattr(service, key, value)
+    if "buffer_minutes" in service_in:
+        service.buffer_configured = True
 
     await db.commit()
     await db.refresh(service)
@@ -146,6 +148,8 @@ async def delete_service(
     if not service:
         raise HTTPException(status_code=404, detail="Service not found")
 
-    await db.delete(service)
+    # Keep the service row for historical appointments; DELETE is retained as
+    # a backward-compatible archive operation, not a destructive delete.
+    service.is_active = False
     await db.commit()
     return None

@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Search, Calendar as CalendarIcon, Clock, CalendarClock, Users, ClipboardList } from 'lucide-react';
+import { Plus, Edit2, Trash2, Search, Calendar as CalendarIcon, Clock, CalendarClock, Users, ClipboardList, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button, Input, Modal, Select, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, Skeleton, ConfirmationModal, EmptyState } from '@/components/ui';
 import { appointmentsAPI, customersAPI, servicesAPI, scheduleAPI } from '@/services/api';
 import { Appointment, AppointmentFormData, Customer, Service, ScheduleRule } from '@/types';
-import { formatCurrency, formatPhone } from '@/utils/formatters';
-import { format } from 'date-fns';
+import { formatCurrency, formatPhone, formatDateInZone, formatTimeInZone, localInputInZone } from '@/utils/formatters';
+import { localDateTimeToUtcIso } from '@/utils/businessTime';
 
 import { useBusinessStore } from '@/store/businessStore';
 
@@ -14,97 +14,94 @@ export function Appointments() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [filteredAppointments, setFilteredAppointments] = useState<Appointment[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerTotal, setCustomerTotal] = useState(0)
   const [services, setServices] = useState<Service[]>([]);
   const [scheduleRules, setScheduleRules] = useState<ScheduleRule[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [appointmentToCancel, setAppointmentToCancel] = useState<number | null>(null);
   const [editingAppointment, setEditingAppointment] = useState<Appointment | null>(null);
+  const [reviewingAppointment, setReviewingAppointment] = useState<Appointment | null>(null);
+  const [reviewInterval, setReviewInterval] = useState({ duration: '', buffer: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [appointmentTotal, setAppointmentTotal] = useState(0)
+  const [appointmentOffset, setAppointmentOffset] = useState(0)
+  const [customerSearch, setCustomerSearch] = useState('')
   const [showQuickCustomer, setShowQuickCustomer] = useState(false);
   const [quickCustomer, setQuickCustomer] = useState({ name: '', phone: '' });
   const [formData, setFormData] = useState<AppointmentFormData>({
     customer_id: '',
     service_id: '',
     scheduled_at: '',
-    notes: '',
   });
 
   const hasActiveServices = services.length > 0;
-  const hasCustomers = customers.length > 0;
+  const hasCustomers = customerTotal > 0;
   const hasAvailableSchedule = scheduleRules.some((rule) => rule.is_available);
   const canCreateAppointment = hasActiveServices && hasCustomers && hasAvailableSchedule;
 
   useEffect(() => {
     if (currentBusiness) {
-      loadData();
+      void loadSupportingData()
     }
-  }, [currentBusiness]);
+  }, [currentBusiness?.id]);
 
   useEffect(() => {
-    let filtered = appointments;
+    if (!currentBusiness) return
+    const timeout = window.setTimeout(() => { void loadAppointments(0, searchQuery, statusFilter) }, 250)
+    return () => window.clearTimeout(timeout)
+  }, [currentBusiness?.id, searchQuery, statusFilter])
 
-    // Filter by search
-    if (searchQuery.trim() !== '') {
-      const query = searchQuery.toLowerCase();
-      filtered = filtered.filter((apt) => {
-        const customerName = apt.customer?.name ?? '';
-        const customerPhone = apt.customer?.phone ?? '';
-        const serviceName = apt.service?.name ?? '';
-        return (
-          customerName.toLowerCase().includes(query) ||
-          customerPhone.includes(query) ||
-          serviceName.toLowerCase().includes(query)
-        );
-      });
-    }
+  useEffect(() => {
+    if (!isModalOpen || !currentBusiness) return
+    const timeout = window.setTimeout(() => { void loadCustomerOptions(customerSearch) }, 250)
+    return () => window.clearTimeout(timeout)
+  }, [isModalOpen, currentBusiness?.id, customerSearch])
 
-    // Filter by status
-    if (statusFilter !== 'all') {
-      filtered = filtered.filter((apt) => apt.status === statusFilter);
-    }
-
-    setFilteredAppointments(filtered);
-  }, [searchQuery, statusFilter, appointments]);
-
-  const loadData = async () => {
+  async function loadAppointments(offset = appointmentOffset, q = searchQuery, status = statusFilter) {
     if (!currentBusiness) return;
     try {
-      setIsLoading(true);
-      const [appointmentsData, customersData, servicesData, schedulesData] = await Promise.allSettled([
-        appointmentsAPI.list(currentBusiness.id),
-        customersAPI.list(currentBusiness.id),
-        servicesAPI.list(currentBusiness.id),
-        scheduleAPI.list(currentBusiness.id),
-      ]);
-
-      if (appointmentsData.status === 'fulfilled') {
-        const data = appointmentsData.value || [];
-        setAppointments(data);
-        setFilteredAppointments(data);
-      }
-
-      if (customersData.status === 'fulfilled') {
-        const data = customersData.value;
-        const customerList = Array.isArray(data) ? data : (data as any).results || [];
-        setCustomers(customerList);
-      }
-
-      if (servicesData.status === 'fulfilled') {
-        setServices((servicesData.value || []).filter(s => s.is_active));
-      }
-
-      if (schedulesData.status === 'fulfilled') {
-        setScheduleRules(schedulesData.value || []);
-      }
+      setIsLoading(true)
+      const page = await appointmentsAPI.listPage(currentBusiness.id, undefined, undefined, status, offset, 50, q)
+      setAppointments(page.results)
+      setFilteredAppointments(page.results)
+      setAppointmentTotal(page.count)
+      setAppointmentOffset(page.offset || offset)
     } catch (error) {
-      console.error('Error loading data:', error);
+      console.error('Error loading appointments:', error)
     } finally {
-      setIsLoading(false);
+      setIsLoading(false)
     }
-  };
+  }
+
+  async function loadSupportingData() {
+    if (!currentBusiness) return
+    const [customersData, servicesData, schedulesData] = await Promise.allSettled([
+      customersAPI.list(currentBusiness.id, 0, 50, customerSearch || undefined, true),
+      servicesAPI.list(currentBusiness.id),
+      scheduleAPI.list(currentBusiness.id),
+    ])
+    if (customersData.status === 'fulfilled') {
+      setCustomers(customersData.value.results.filter((customer) => customer.is_active !== false))
+      setCustomerTotal(customersData.value.count)
+    }
+    if (servicesData.status === 'fulfilled') setServices(servicesData.value.filter((service) => service.is_active && service.buffer_configured !== false))
+    if (schedulesData.status === 'fulfilled') setScheduleRules(schedulesData.value)
+  }
+
+  async function loadCustomerOptions(query = '') {
+    if (!currentBusiness) return
+    try {
+      const page = await customersAPI.list(currentBusiness.id, 0, 50, query.trim() || undefined, true)
+      setCustomers(page.results)
+    } catch (error) {
+      console.error('Error loading customer options:', error)
+    }
+  }
+
+  const loadData = () => loadAppointments(appointmentOffset)
 
   const handleOpenModal = (appointment?: Appointment) => {
     if (!appointment && !canCreateAppointment) {
@@ -123,8 +120,7 @@ export function Appointments() {
       setFormData({
         customer_id: appointment.customer.id,
         service_id: appointment.service.id,
-        scheduled_at: format(new Date(appointment.scheduled_at), "yyyy-MM-dd'T'HH:mm"),
-        notes: appointment.notes || '',
+        scheduled_at: localInputInZone(appointment.scheduled_at, currentBusiness?.timezone || 'America/Santo_Domingo'),
       });
     } else {
       setEditingAppointment(null);
@@ -132,7 +128,6 @@ export function Appointments() {
         customer_id: '',
         service_id: '',
         scheduled_at: '',
-        notes: '',
       });
     }
     setIsModalOpen(true);
@@ -181,19 +176,26 @@ export function Appointments() {
     setIsLoading(true);
 
     try {
+      const timezone = currentBusiness?.timezone || 'America/Santo_Domingo';
+      const payload = { ...formData, scheduled_at: localDateTimeToUtcIso(formData.scheduled_at, timezone) };
       if (editingAppointment) {
         if (!currentBusiness) return;
-        await appointmentsAPI.update(editingAppointment.id, formData, currentBusiness.id);
+        await appointmentsAPI.update(editingAppointment.id, payload, currentBusiness.id);
       } else {
         if (!currentBusiness) return;
-        await appointmentsAPI.create({ ...formData, business: currentBusiness.id });
+        await appointmentsAPI.create({ ...payload, business: currentBusiness.id });
       }
       await loadData();
-      toast.success(editingAppointment ? 'Cita actualizada correctamente' : 'Cita creada correctamente');
+      toast.success(
+        editingAppointment
+          ? 'Cita actualizada; el sistema no avisó al cliente. Contáctalo manualmente para comunicar el cambio.'
+          : 'Cita creada; comunícate manualmente con el cliente para confirmarla.'
+      );
       handleCloseModal();
     } catch (error) {
       console.error('Error saving appointment:', error);
-      toast.error('Error al guardar la cita');
+      const detail = (error as any)?.response?.data?.detail
+      toast.error(typeof detail === 'string' ? detail : detail?.message || 'Error al guardar la cita');
     } finally {
       setIsLoading(false);
     }
@@ -210,7 +212,7 @@ export function Appointments() {
     try {
       await appointmentsAPI.cancel(appointmentToCancel, undefined, currentBusiness.id);
       await loadData();
-      toast.success('Cita cancelada correctamente');
+      toast.success('Cita cancelada; el sistema no avisó al cliente. Contáctalo manualmente.');
       setIsConfirmModalOpen(false);
     } catch (error) {
       console.error('Error canceling appointment:', error);
@@ -218,6 +220,32 @@ export function Appointments() {
     } finally {
       setIsLoading(false);
       setAppointmentToCancel(null);
+    }
+  };
+
+  const handleReviewLegacyInterval = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentBusiness || !reviewingAppointment) return;
+    const duration = Number(reviewInterval.duration);
+    const buffer = Number(reviewInterval.buffer);
+    if (!Number.isInteger(duration) || duration <= 0 || !Number.isInteger(buffer) || buffer < 0) {
+      toast.error('Indica una duración y preparación válidas');
+      return;
+    }
+    setIsLoading(true);
+    try {
+      await appointmentsAPI.reviewLegacyInterval(
+        reviewingAppointment.id, currentBusiness.id, duration, buffer
+      );
+      await loadData();
+      setReviewingAppointment(null);
+      setReviewInterval({ duration: '', buffer: '' });
+      toast.success('Intervalo operativo revisado; los términos históricos siguen sin comprobarse');
+    } catch (error) {
+      console.error('Error reviewing legacy interval:', error);
+      toast.error('No se pudo revisar el intervalo. Comprueba posibles conflictos con otras citas.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -236,7 +264,19 @@ export function Appointments() {
       cancelled: 'Cancelada',
     };
 
-    return <Badge variant={variants[status] || 'default'}>{labels[status] || status}</Badge>;
+    return <Badge variant={variants[status] || 'default'}>{labels[status] || (status === 'unknown' ? 'Estado desconocido' : status)}</Badge>;
+  };
+
+  const handleRestoreAppointment = async (appointment: Appointment) => {
+    if (!currentBusiness || !confirm('La cita volverá a ocupar su horario. ¿Quieres restaurarla como pendiente?')) return;
+    try {
+      await appointmentsAPI.update(appointment.id, { status: 'pending' }, currentBusiness.id);
+      await loadData();
+      toast.success('Cita restaurada como pendiente; el sistema no avisó al cliente. Contáctalo manualmente.');
+    } catch (error) {
+      console.error('Error restoring appointment:', error);
+      toast.error('No se pudo restaurar: revisa horario, preparación y posibles conflictos');
+    }
   };
 
   return (
@@ -364,25 +404,45 @@ export function Appointments() {
                           <TableCell>
                             <div>
                               <div className="font-medium text-foreground">{appointment.service?.name || 'Servicio'}</div>
-                              <div className="text-xs text-muted-foreground">{appointment.service?.duration_minutes || 0} min</div>
+                              <div className="text-xs text-muted-foreground">
+                                {appointment.terms_source === 'legacy_unknown'
+                                  ? appointment.operational_interval_confirmed
+                                    ? `Intervalo operativo: ${appointment.service?.duration_minutes || 0} + ${appointment.buffer_minutes_snapshot || 0} min preparación`
+                                    : 'Intervalo pendiente de revisión'
+                                  : `${appointment.service?.duration_minutes || 0} min`}
+                              </div>
                             </div>
                           </TableCell>
                           <TableCell>
                             <div className="flex items-center gap-2">
                               <CalendarIcon className="h-3.5 w-3.5 text-primary" />
                               <div>
-                                <div className="text-sm font-medium">{format(new Date(appointment.scheduled_at), 'dd/MM/yyyy')}</div>
+                                <div className="text-sm font-medium">{formatDateInZone(appointment.scheduled_at, 'dd/MM/yyyy', currentBusiness?.timezone)}</div>
                                 <div className="text-xs text-muted-foreground flex items-center gap-1">
                                   <Clock className="h-3 w-3" />
-                                  {format(new Date(appointment.scheduled_at), 'HH:mm')}
+                                  {formatTimeInZone(appointment.scheduled_at, currentBusiness?.timezone)}
                                 </div>
                               </div>
                             </div>
                           </TableCell>
                           <TableCell>{getStatusBadge(appointment.status)}</TableCell>
-                          <TableCell className="font-semibold text-foreground">{formatCurrency(appointment.service?.price || 0)}</TableCell>
+                          <TableCell className="font-semibold text-foreground">
+                            {appointment.terms_source === 'legacy_unknown' ? 'No comprobado' : formatCurrency(appointment.service?.price || 0)}
+                          </TableCell>
                           <TableCell className="text-right pr-6">
                             <div className="flex justify-end gap-2">
+                              {appointment.terms_source === 'legacy_unknown' && !appointment.operational_interval_confirmed &&
+                                (appointment.status === 'pending' || appointment.status === 'confirmed') &&
+                                new Date(appointment.scheduled_at) > new Date() && (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => {
+                                      setReviewingAppointment(appointment);
+                                      setReviewInterval({ duration: '', buffer: '' });
+                                    }}
+                                  >Revisar intervalo</Button>
+                                )}
                               {appointment.status === 'pending' && (
                                 <Button
                                   size="sm"
@@ -405,6 +465,12 @@ export function Appointments() {
                                   <Trash2 className="h-4 w-4" />
                                 </Button>
                               )}
+                              {(appointment.status === 'cancelled' || appointment.status === 'completed') &&
+                                new Date(appointment.scheduled_at) > new Date() && (
+                                  <Button size="sm" variant="outline" onClick={() => handleRestoreAppointment(appointment)}>
+                                    <RotateCcw className="mr-1 h-3.5 w-3.5" /> Restaurar
+                                  </Button>
+                                )}
                             </div>
                           </TableCell>
                         </TableRow>
@@ -467,20 +533,40 @@ export function Appointments() {
                     <div>
                       <div className="text-xs text-muted-foreground uppercase font-semibold">Servicio</div>
                       <div className="text-sm font-medium">{appointment.service?.name}</div>
-                      <div className="text-xs text-muted-foreground">{appointment.service?.duration_minutes} min</div>
+                      <div className="text-xs text-muted-foreground">
+                        {appointment.terms_source === 'legacy_unknown'
+                          ? appointment.operational_interval_confirmed
+                            ? `Intervalo operativo: ${appointment.service?.duration_minutes || 0} + ${appointment.buffer_minutes_snapshot || 0} min preparación`
+                            : 'Intervalo pendiente de revisión'
+                          : `${appointment.service?.duration_minutes || 0} min`}
+                      </div>
                     </div>
                     <div className="text-right">
                       <div className="text-xs text-muted-foreground uppercase font-semibold">Precio</div>
-                      <div className="text-sm font-bold text-primary">{formatCurrency(appointment.service?.price || 0)}</div>
+                      <div className="text-sm font-bold text-primary">
+                        {appointment.terms_source === 'legacy_unknown' ? 'No comprobado' : formatCurrency(appointment.service?.price || 0)}
+                      </div>
                     </div>
                   </div>
 
                   <div className="flex justify-between items-center bg-muted/30 -mx-4 -mb-4 p-4 mt-2">
                     <div className="flex items-center gap-2">
                       <CalendarIcon className="h-4 w-4 text-primary" />
-                      <span className="text-sm font-medium">{format(new Date(appointment.scheduled_at), 'dd/MM/yyyy')} a las {format(new Date(appointment.scheduled_at), 'HH:mm')}</span>
+                      <span className="text-sm font-medium">{formatDateInZone(appointment.scheduled_at, 'dd/MM/yyyy', currentBusiness?.timezone)} a las {formatTimeInZone(appointment.scheduled_at, currentBusiness?.timezone)}</span>
                     </div>
                     <div className="flex gap-2">
+                      {appointment.terms_source === 'legacy_unknown' && !appointment.operational_interval_confirmed &&
+                        (appointment.status === 'pending' || appointment.status === 'confirmed') &&
+                        new Date(appointment.scheduled_at) > new Date() && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setReviewingAppointment(appointment);
+                              setReviewInterval({ duration: '', buffer: '' });
+                            }}
+                          >Revisar intervalo</Button>
+                        )}
                       {appointment.status === 'pending' && (
                         <Button
                           size="sm"
@@ -501,6 +587,12 @@ export function Appointments() {
                           <Trash2 className="h-4 w-4" />
                         </Button>
                       )}
+                      {(appointment.status === 'cancelled' || appointment.status === 'completed') &&
+                        new Date(appointment.scheduled_at) > new Date() && (
+                          <Button size="sm" variant="outline" onClick={() => handleRestoreAppointment(appointment)} aria-label="Restaurar cita">
+                            <RotateCcw className="h-4 w-4" />
+                          </Button>
+                        )}
                     </div>
                   </div>
                 </CardContent>
@@ -510,6 +602,16 @@ export function Appointments() {
         </div>
       </div>
 
+      {appointmentTotal > 50 && (
+        <div className="flex items-center justify-between text-sm">
+          <span>{appointmentOffset + 1}–{Math.min(appointmentOffset + appointments.length, appointmentTotal)} de {appointmentTotal}</span>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={appointmentOffset === 0 || isLoading} onClick={() => void loadAppointments(Math.max(0, appointmentOffset - 50))}>Anterior</Button>
+            <Button size="sm" variant="outline" disabled={appointmentOffset + appointments.length >= appointmentTotal || isLoading} onClick={() => void loadAppointments(appointmentOffset + 50)}>Siguiente</Button>
+          </div>
+        </div>
+      )}
+
       {/* Modal */}
       <Modal
         isOpen={isModalOpen}
@@ -518,6 +620,12 @@ export function Appointments() {
         size="lg"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
+          <Input
+            label="Buscar cliente"
+            placeholder="Nombre o teléfono"
+            value={customerSearch}
+            onChange={(event) => setCustomerSearch(event.target.value)}
+          />
           <Select
             label="Cliente"
             value={formData.customer_id}
@@ -590,17 +698,6 @@ export function Appointments() {
             onChange={(e) => setFormData({ ...formData, scheduled_at: e.target.value })}
             required
           />
-          <div>
-            <label className="block text-sm font-medium text-foreground mb-1.5">
-              Notas (opcional)
-            </label>
-            <textarea
-              value={formData.notes}
-              onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              className="flex min-h-[80px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-              placeholder="Notas adicionales sobre la cita..."
-            />
-          </div>
           <div className="flex justify-end gap-3 pt-6 border-t border-border/50">
             <Button type="button" variant="outline" onClick={handleCloseModal}>
               Cancelar
@@ -608,6 +705,44 @@ export function Appointments() {
             <Button type="submit" isLoading={isLoading}>
               {editingAppointment ? 'Actualizar' : 'Crear'}
             </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={reviewingAppointment !== null}
+        onClose={() => setReviewingAppointment(null)}
+        title="Revisar intervalo de cita heredada"
+        size="md"
+      >
+        <form onSubmit={handleReviewLegacyInterval} className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Confirma cuánto tiempo debe reservarse para esta cita y cuánto margen de preparación necesita.
+            Esto libera horarios compatibles; no confirma el precio, nombre del servicio ni el acuerdo original.
+          </p>
+          <Input
+            label="Duración operativa (minutos)"
+            type="number"
+            min="1"
+            max="480"
+            value={reviewInterval.duration}
+            onChange={(e) => setReviewInterval((current) => ({ ...current, duration: e.target.value }))}
+            required
+          />
+          <Input
+            label="Preparación o margen (minutos)"
+            type="number"
+            min="0"
+            max="120"
+            value={reviewInterval.buffer}
+            onChange={(e) => setReviewInterval((current) => ({ ...current, buffer: e.target.value }))}
+            required
+          />
+          <div className="flex justify-end gap-3 pt-4 border-t border-border/50">
+            <Button type="button" variant="outline" onClick={() => setReviewingAppointment(null)}>
+              Cancelar
+            </Button>
+            <Button type="submit" isLoading={isLoading}>Confirmar intervalo</Button>
           </div>
         </form>
       </Modal>

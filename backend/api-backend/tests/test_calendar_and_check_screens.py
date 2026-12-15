@@ -1,6 +1,8 @@
 """
 Pantallas del calendario (días/mes/semana) y de "ver mis citas" con teclados inline.
 """
+from datetime import date
+
 import pytest
 
 from app.core.response_builder import BotReply
@@ -9,6 +11,18 @@ from app.handlers import check_handler as check
 from app.utils import telegram_ui
 
 FOOTER = ["nav_back", "nav_menu", "nav_exit"]
+
+
+@pytest.fixture(autouse=True)
+def allow_booking_in_calendar_screen_tests(monkeypatch):
+    async def no_block(_business_id):
+        return None
+
+    async def fixed_today(_business_id):
+        return date(2026, 8, 1)
+
+    monkeypatch.setattr(calendar.db_service, "get_business_booking_block_reason", no_block)
+    monkeypatch.setattr(calendar.db_service, "get_business_today", fixed_today)
 
 
 def _noop_update(monkeypatch, captured=None):

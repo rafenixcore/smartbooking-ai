@@ -68,7 +68,7 @@ async def get_dashboard_metrics(
 
     async def _revenue_between(start: datetime, end: datetime) -> float:
         stmt = (
-            select(func.coalesce(func.sum(Service.price), 0.0))
+            select(func.coalesce(func.sum(Appointment.price_snapshot), 0.0))
             .select_from(Appointment)
             .join(Service, Appointment.service_id == Service.id)
             .filter(
@@ -105,9 +105,9 @@ async def get_dashboard_metrics(
 
     top_services_stmt = (
         select(
-            Service.name,
+            func.coalesce(Appointment.service_name_snapshot, "Términos no comprobados").label("service_name"),
             func.count(Appointment.id).label("count"),
-            func.coalesce(func.sum(Service.price), 0.0).label("revenue"),
+            func.coalesce(func.sum(Appointment.price_snapshot), 0.0).label("revenue"),
         )
         .select_from(Appointment)
         .join(Service, Appointment.service_id == Service.id)
@@ -117,7 +117,7 @@ async def get_dashboard_metrics(
             Appointment.date < month_end,
             Appointment.status.in_(["C", "D"]),
         )
-        .group_by(Service.id, Service.name)
+        .group_by(Appointment.service_name_snapshot)
         .order_by(func.count(Appointment.id).desc())
         .limit(5)
     )

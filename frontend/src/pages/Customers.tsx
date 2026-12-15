@@ -1,11 +1,14 @@
 import { useState, useEffect } from 'react';
-import { Plus, Edit2, Trash2, Search, Phone, Mail, Users } from 'lucide-react';
+import { Plus, Edit2, Search, Phone, Mail, Users } from 'lucide-react';
 import { toast } from 'sonner';
 import { customersAPI } from '@/services/api';
 import { useBusinessStore } from '@/store/businessStore';
 import { Customer, CustomerFormData } from '@/types';
 import { formatPhone } from '@/utils/formatters';
-import { Button, Input, Modal, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Skeleton, ConfirmationModal, EmptyState } from '@/components/ui';
+import { normalizeCustomerPhone } from '@/utils/channelPhone';
+import { Button, Input, Modal, Card, CardContent, Table, TableHeader, TableBody, TableRow, TableHead, TableCell, Badge, Skeleton, ConfirmationModal, EmptyState } from '@/components/ui';
+
+type DuplicateCandidate = { id: number; name?: string | null; phone_number: string };
 
 export function Customers() {
   const { currentBusiness } = useBusinessStore();
@@ -17,6 +20,12 @@ export function Customers() {
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [customerTotal, setCustomerTotal] = useState(0)
+  const [customerOffset, setCustomerOffset] = useState(0)
+  const [duplicateCandidates, setDuplicateCandidates] = useState<DuplicateCandidate[]>([]);
+  const [mergePrimaryId, setMergePrimaryId] = useState<number | null>(null);
+  const [mergePrimaryName, setMergePrimaryName] = useState('');
+  const [suggestedMergeName, setSuggestedMergeName] = useState('');
   const [formData, setFormData] = useState<CustomerFormData>({
     name: '',
     phone: '',
@@ -24,38 +33,37 @@ export function Customers() {
     is_active: true,
   });
 
-  useEffect(() => {
-    if (currentBusiness) {
-      loadCustomers();
-    }
-  }, [currentBusiness]);
+  const duplicateGroups = (() => {
+    const groups = new Map<string, Customer[]>();
+    customers.filter((customer) => customer.is_active).forEach((customer) => {
+      const key = normalizeCustomerPhone(customer.phone);
+      if (!key) return;
+      groups.set(key, [...(groups.get(key) || []), customer]);
+    });
+    return [...groups.values()].filter((group) => group.length > 1);
+  })();
 
   useEffect(() => {
-    if (searchQuery.trim() === '') {
-      setFilteredCustomers(customers);
-    } else {
-      const query = searchQuery.toLowerCase();
-      setFilteredCustomers(
-        customers.filter(
-          (customer) =>
-            customer.name.toLowerCase().includes(query) ||
-            customer.phone.includes(query) ||
-            (customer.email && customer.email.toLowerCase().includes(query))
-        )
-      );
-    }
-  }, [searchQuery, customers]);
+    if (!currentBusiness) return
+    const timeout = window.setTimeout(() => { void loadCustomers(0, searchQuery) }, 250)
+    return () => window.clearTimeout(timeout)
+  }, [currentBusiness?.id, searchQuery])
 
-  const loadCustomers = async () => {
+  async function loadCustomers(offset = customerOffset, query = searchQuery) {
     if (!currentBusiness) return;
     try {
-      const data = await customersAPI.list(currentBusiness.id);
+      setIsLoading(true)
+      const data = await customersAPI.list(currentBusiness.id, offset, 50, query.trim() || undefined)
       setCustomers(data.results || data);
       setFilteredCustomers(data.results || data);
+      setCustomerTotal(data.count ?? data.results?.length ?? 0)
+      setCustomerOffset(data.offset ?? offset)
     } catch (error) {
       console.error('Error loading customers:', error);
+    } finally {
+      setIsLoading(false)
     }
-  };
+  }
 
   const handleOpenModal = (customer?: Customer) => {
     if (customer) {
@@ -81,6 +89,49 @@ export function Customers() {
   const handleCloseModal = () => {
     setIsModalOpen(false);
     setEditingCustomer(null);
+  };
+
+  const handleReviewDuplicates = (candidates: DuplicateCandidate[], suggestedName = '') => {
+    setIsModalOpen(false);
+    setDuplicateCandidates(candidates);
+    setMergePrimaryId(null);
+    setMergePrimaryName(suggestedName);
+    setSuggestedMergeName(suggestedName);
+  };
+
+  const handleMergeCustomers = async () => {
+    if (!currentBusiness || mergePrimaryId === null) return;
+    setIsLoading(true);
+    try {
+      const duplicateIds = duplicateCandidates
+        .map((customer) => customer.id)
+        .filter((id) => id !== mergePrimaryId);
+      const result = await customersAPI.merge(currentBusiness.id, {
+        primary_customer_id: mergePrimaryId,
+        duplicate_customer_ids: duplicateIds,
+        primary_name: mergePrimaryName,
+      });
+      setDuplicateCandidates([]);
+      setMergePrimaryId(null);
+      setMergePrimaryName('');
+      setSuggestedMergeName('');
+      await loadCustomers();
+      toast.success(
+        `Ficha resuelta; ${result.appointments_moved} citas y ${result.waitlist_entries_moved} entradas conservadas`
+      );
+    } catch (error) {
+      const detail = (error as any)?.response?.data?.detail;
+      const candidates = detail?.candidates;
+      if (Array.isArray(candidates)) {
+        setDuplicateCandidates(candidates);
+        setMergePrimaryId(null);
+        toast.error('Las fichas cambiaron. Revisa el grupo actualizado antes de unirlo.');
+      } else {
+        toast.error('No se pudieron unir las fichas; no se cambió ninguna cita');
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -109,7 +160,13 @@ export function Customers() {
       handleCloseModal();
     } catch (error) {
       console.error('Error saving customer:', error);
-      toast.error('Error al guardar el cliente');
+      const detail = (error as any)?.response?.data?.detail;
+      if (detail?.reason === 'duplicate_customer_phone' && Array.isArray(detail.candidates)) {
+        handleReviewDuplicates(detail.candidates, formData.name.trim());
+        toast.error('Ya hay fichas con ese teléfono. Revísalas antes de continuar.');
+      } else {
+        toast.error('Error al guardar el cliente');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -126,14 +183,26 @@ export function Customers() {
     try {
       await customersAPI.delete(customerToDelete, currentBusiness.id);
       await loadCustomers();
-      toast.success('Cliente eliminado correctamente');
+      toast.success('Cliente archivado; sus citas se conservaron');
       setIsConfirmModalOpen(false);
     } catch (error) {
       console.error('Error deleting customer:', error);
-      toast.error('Error al eliminar el cliente');
+      toast.error('Error al archivar el cliente');
     } finally {
       setIsLoading(false);
       setCustomerToDelete(null);
+    }
+  };
+
+  const handleRestore = async (customer: Customer) => {
+    if (!currentBusiness) return;
+    try {
+      await customersAPI.update(customer.id, { is_active: true }, currentBusiness.id);
+      await loadCustomers();
+      toast.success('Cliente restaurado');
+    } catch (error) {
+      console.error('Error restoring customer:', error);
+      toast.error('Error al restaurar el cliente');
     }
   };
 
@@ -163,6 +232,30 @@ export function Customers() {
         </CardContent>
       </Card>
 
+      {duplicateGroups.length > 0 && (
+        <Card>
+          <CardContent className="p-4 space-y-3">
+            <div>
+              <h2 className="font-semibold text-foreground">Fichas con teléfonos duplicados</h2>
+              <p className="text-sm text-muted-foreground">Elige qué ficha conservar. Las citas y entradas de lista de espera se trasladan a esa ficha; las demás quedan archivadas.</p>
+            </div>
+            {duplicateGroups.map((group) => (
+              <div key={normalizeCustomerPhone(group[0].phone)} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+                <div className="text-sm">
+                  <strong>{formatPhone(group[0].phone)}</strong>
+                  <span className="ml-2 text-muted-foreground">{group.map((item) => item.name).join(' · ')}</span>
+                </div>
+                <Button size="sm" variant="outline" onClick={() => handleReviewDuplicates(
+                  group.map((item) => ({ id: item.id, name: item.name, phone_number: item.phone })))
+                }>
+                  Revisar y unir
+                </Button>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
       {/* Customers Table / Cards */}
       <div>
         {/* Table View - Hidden on mobile */}
@@ -176,6 +269,7 @@ export function Customers() {
                     <TableHead>Teléfono</TableHead>
                     <TableHead>Email</TableHead>
                     <TableHead>Registrado</TableHead>
+                    <TableHead>Estado</TableHead>
                     <TableHead className="text-right">Acciones</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -191,7 +285,7 @@ export function Customers() {
                     ))
                   ) : filteredCustomers.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                      <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
                         {searchQuery ? (
                           'No se encontraron clientes'
                         ) : (
@@ -228,6 +322,11 @@ export function Customers() {
                         <TableCell className="text-muted-foreground">
                           {new Date(customer.created_at).toLocaleDateString('es-DO')}
                         </TableCell>
+                        <TableCell>
+                          <Badge variant={customer.is_active ? 'success' : 'default'}>
+                            {customer.is_active ? 'Activo' : 'Archivado'}
+                          </Badge>
+                        </TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2">
                             <Button
@@ -238,14 +337,15 @@ export function Customers() {
                             >
                               <Edit2 className="h-4 w-4" />
                             </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              aria-label="Eliminar cliente"
-                              onClick={() => handleDeleteClick(customer.id)}
-                            >
-                              <Trash2 className="h-4 w-4 text-destructive" />
-                            </Button>
+                            {customer.is_active ? (
+                              <Button size="sm" variant="outline" onClick={() => handleDeleteClick(customer.id)}>
+                                Archivar
+                              </Button>
+                            ) : (
+                              <Button size="sm" variant="outline" onClick={() => void handleRestore(customer)}>
+                                Restaurar
+                              </Button>
+                            )}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -298,6 +398,9 @@ export function Customers() {
                     <div>
                       <div className="font-bold text-lg text-foreground">{customer.name}</div>
                       <div className="text-xs text-muted-foreground">Registrado: {new Date(customer.created_at).toLocaleDateString('es-DO')}</div>
+                      <Badge className="mt-1" variant={customer.is_active ? 'success' : 'default'}>
+                        {customer.is_active ? 'Activo' : 'Archivado'}
+                      </Badge>
                     </div>
                     <div className="flex gap-1">
                       <Button
@@ -308,14 +411,15 @@ export function Customers() {
                       >
                         <Edit2 className="h-4 w-4" />
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 w-8 p-0 text-destructive"
-                        onClick={() => handleDeleteClick(customer.id)}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      {customer.is_active ? (
+                        <Button size="sm" variant="outline" onClick={() => handleDeleteClick(customer.id)}>
+                          Archivar
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="outline" onClick={() => void handleRestore(customer)}>
+                          Restaurar
+                        </Button>
+                      )}
                     </div>
                   </div>
 
@@ -340,6 +444,15 @@ export function Customers() {
             ))
           )}
         </div>
+        {customerTotal > 50 && (
+          <div className="mt-4 flex items-center justify-between text-sm">
+            <span>{customerOffset + 1}–{Math.min(customerOffset + customers.length, customerTotal)} de {customerTotal}</span>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" disabled={customerOffset === 0 || isLoading} onClick={() => void loadCustomers(Math.max(0, customerOffset - 50))}>Anterior</Button>
+              <Button size="sm" variant="outline" disabled={customerOffset + customers.length >= customerTotal || isLoading} onClick={() => void loadCustomers(customerOffset + 50)}>Siguiente</Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal */}
@@ -380,14 +493,56 @@ export function Customers() {
         </form>
       </Modal>
 
+      <Modal
+        isOpen={duplicateCandidates.length > 0}
+        onClose={() => { setDuplicateCandidates([]); setMergePrimaryId(null); }}
+        title="Revisar fichas duplicadas"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Selecciona la ficha que conservará el nombre. Las demás se archivarán y sus citas/lista de espera pasarán a la ficha principal.
+          </p>
+          <fieldset className="space-y-2">
+            <legend className="mb-2 text-sm font-medium">Ficha principal</legend>
+            {duplicateCandidates.map((candidate) => (
+              <label key={candidate.id} className="flex cursor-pointer items-start gap-3 rounded-md border p-3">
+                <input
+                  type="radio"
+                  name="customer-merge-primary"
+                  checked={mergePrimaryId === candidate.id}
+                  onChange={() => {
+                    setMergePrimaryId(candidate.id);
+                    setMergePrimaryName(suggestedMergeName || candidate.name || '');
+                  }}
+                />
+                <span><strong>{candidate.name || 'Sin nombre'}</strong><br /><span className="text-sm text-muted-foreground">{formatPhone(candidate.phone_number)}</span></span>
+              </label>
+            ))}
+          </fieldset>
+          {mergePrimaryId !== null && (
+            <Input
+              label="Nombre que conservará la ficha principal"
+              value={mergePrimaryName}
+              onChange={(event) => setMergePrimaryName(event.target.value)}
+            />
+          )}
+          <div className="flex justify-end gap-3">
+            <Button variant="outline" onClick={() => { setDuplicateCandidates([]); setMergePrimaryId(null); }}>Cancelar</Button>
+            <Button onClick={() => void handleMergeCustomers()} isLoading={isLoading} disabled={mergePrimaryId === null}>
+              {duplicateCandidates.length > 1 ? 'Confirmar unión' : 'Usar ficha'}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
       <ConfirmationModal
         isOpen={isConfirmModalOpen}
         onClose={() => setIsConfirmModalOpen(false)}
         onConfirm={handleConfirmDelete}
-        title="Eliminar Cliente"
-        message="¿Estás seguro de que deseas eliminar este cliente? Esta acción no se puede deshacer y eliminará todo su historial."
-        confirmText="Sí, eliminar cliente"
-        cancelText="No, cancelar"
+        title="Archivar Cliente"
+        message="El cliente dejará de aparecer en el selector de nuevas citas. El historial y las citas existentes se conservarán; podrás restaurarlo después."
+        confirmText="Archivar cliente"
+        cancelText="Cancelar"
         isLoading={isLoading}
       />
     </div>

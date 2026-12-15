@@ -4,7 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -17,8 +17,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 import main
 from app.core.security import get_password_hash
-from app.models import Appointment, Business, Customer, MessageEvent, Owner, Service
-from app.services import background_tasks
+from app.models import Appointment, Business, Customer, InboundChannelEvent, MessageEvent, Owner, OwnerWhatsAppBinding, ScheduleRule, Service
+from app.services import background_tasks, db_service, inbound_events
 from app.services.message_ledger import (
     record_outbound_response,
     record_whatsapp_status_payload,
@@ -85,7 +85,308 @@ async def _seed_business(factory):
         )
         db.add(business)
         await db.flush()
+        db.add(OwnerWhatsAppBinding(
+            owner_id=owner.id,
+            phone_number_id=business.whatsapp_phone_number_id,
+            anchor_business_id=business.id,
+            version=1,
+        ))
+        db.add_all([
+            ScheduleRule(
+                business_id=business.id,
+                day_of_week=day,
+                start_time=time(0, 0),
+                end_time=time(23, 59),
+                is_available=True,
+            )
+            for day in range(7)
+        ])
         return business.id, business.whatsapp_phone_number_id
+
+
+@pytest.mark.asyncio
+async def test_duplicate_message_before_business_selection_sends_one_menu(factory, monkeypatch):
+    business_id, phone_id = await _seed_business(factory)
+    async with factory() as db:
+        owner_id = await db.scalar(select(Business.owner_id).where(Business.id == business_id))
+    event_key = f"wamid.{uuid4().hex}"
+    sent = []
+
+    class Request:
+        headers = {"X-Hub-Signature-256": "sha256=test"}
+        async def body(self): return b"{}"
+        async def json(self): return {}
+
+    async def resolve(_phone_id):
+        return {"owner_id": owner_id, "binding_version": 1, "businesses": [
+            {"id": business_id, "name": "Centro", "address": "Calle 1", "is_active": True},
+            {"id": business_id + 1000000, "name": "Norte", "address": "Calle 2", "is_active": True},
+        ]}
+
+    async def no_selection(*_args): return None
+    async def mark_read(*_args): return None
+    async def send_list(**_kwargs):
+        sent.append(True)
+        return {"messages": [{"id": f"out.{uuid4().hex}"}]}
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(main.whatsapp_client, "validate_signature", lambda *_args: True)
+    monkeypatch.setattr(main.whatsapp_client, "extract_message_from_webhook", lambda _payload: {
+        "message_id": event_key, "from": "18095550122", "text": "hola", "type": "text",
+        "business_phone_number_id": phone_id,
+    })
+    monkeypatch.setattr(main.whatsapp_client, "mark_as_read", mark_read)
+    monkeypatch.setattr(main.whatsapp_client, "send_list_message", send_list)
+    monkeypatch.setattr(main.db_service, "get_business_by_phone_id", resolve)
+    monkeypatch.setattr(main.db_service, "get_owner_whatsapp_selection", no_selection)
+
+    assert (await main.whatsapp_webhook(Request()))["status"] == "ok"
+    assert (await main.whatsapp_webhook(Request()))["status"] == "ok"
+    assert sent == [True]
+    async with factory() as db:
+        event = await db.scalar(select(InboundChannelEvent).where(InboundChannelEvent.provider_event_id == event_key))
+        assert event.status == "completed"
+        assert event.business_id is None
+
+
+@pytest.mark.asyncio
+async def test_transient_failure_before_mutation_can_reclaim_same_event(factory, monkeypatch):
+    business_id, phone_id = await _seed_business(factory)
+    event_key = f"wamid.{uuid4().hex}"
+    calls = []
+
+    class Request:
+        headers = {"X-Hub-Signature-256": "sha256=test"}
+        async def body(self): return b"{}"
+        async def json(self): return {}
+
+    async def resolve(_phone_id): return {"id": business_id}
+    async def mark_read(*_args): return None
+    async def get_context(*_args): return {"state": "idle"}
+    async def allow_quota(**_kwargs): return {"allowed": True}
+    async def fail_route(*_args):
+        calls.append(True)
+        raise RuntimeError("temporary failure")
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(main.whatsapp_client, "validate_signature", lambda *_args: True)
+    monkeypatch.setattr(main.whatsapp_client, "extract_message_from_webhook", lambda _payload: {
+        "message_id": event_key, "from": "18095550123", "text": "hola", "type": "text",
+        "business_phone_number_id": phone_id,
+    })
+    monkeypatch.setattr(main.whatsapp_client, "mark_as_read", mark_read)
+    monkeypatch.setattr(main.db_service, "get_business_by_phone_id", resolve)
+    monkeypatch.setattr(main.conversation_manager, "get_context", get_context)
+    monkeypatch.setattr(main, "route_guided_message", lambda *_args: SimpleNamespace(uses_ai=False))
+    monkeypatch.setattr(main, "consume_daily_quota", allow_quota)
+    monkeypatch.setattr(main, "execute_guided_route", fail_route)
+
+    with pytest.raises(HTTPException) as first:
+        await main.whatsapp_webhook(Request())
+    with pytest.raises(HTTPException) as retry:
+        await main.whatsapp_webhook(Request())
+    assert first.value.status_code == 503
+    assert retry.value.status_code == 503
+    assert calls == [True, True]
+    async with factory() as db:
+        event = await db.scalar(select(InboundChannelEvent).where(InboundChannelEvent.provider_event_id == event_key))
+        assert event.status == "retryable"
+        assert event.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_repeated_booking_event_returns_committed_result_without_second_booking(factory, monkeypatch):
+    business_id, phone_id = await _seed_business(factory)
+    async with factory() as db, db.begin():
+        business = await db.get(Business, business_id)
+        business.onboarding_completed_at = datetime.now(timezone.utc)
+        service = Service(business_id=business_id, name="Consulta", duration_minutes=30,
+                          buffer_minutes=0, buffer_configured=True, price=100)
+        customer = Customer(business_id=business_id, phone_number=f"1809{uuid4().hex[:8]}")
+        db.add_all([service, customer])
+        await db.flush()
+        service_id, customer_id = service.id, customer.id
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(db_service, "AsyncSessionLocal", factory)
+    event_key = f"wamid.{uuid4().hex}"
+    admission = await inbound_events.admit(
+        provider_event_id=event_key, owner_id=None,
+        phone_number_id=phone_id, sender="18095550124",
+    )
+    await inbound_events.set_business(admission.event_id, business_id)
+    start_at = (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=14, minute=0, second=0, microsecond=0)
+    appointment_data = {"business": business_id, "customer": customer_id,
+                        "service": service_id, "start_at": start_at.isoformat()}
+    token = inbound_events.activate_event(admission.event_id)
+    try:
+        first = await db_service.create_appointment(appointment_data)
+    finally:
+        inbound_events.reset_event(token)
+    assert await inbound_events.fail(admission.event_id) == "retryable"
+    retry = await inbound_events.admit(
+        provider_event_id=event_key, owner_id=None,
+        phone_number_id=phone_id, sender="18095550124",
+    )
+    assert retry.action == "effect"
+    assert retry.effect_result == first
+    token = inbound_events.activate_event(retry.event_id)
+    try:
+        second = await db_service.create_appointment(appointment_data)
+    finally:
+        inbound_events.reset_event(token)
+    assert first == second
+    assert first.get("id")
+    async with factory() as db:
+        appointments = (await db.execute(select(Appointment).where(Appointment.business_id == business_id))).scalars().all()
+        assert len(appointments) == 1
+        event = await db.get(InboundChannelEvent, admission.event_id)
+        assert event.effect_result == first
+
+
+@pytest.mark.asyncio
+async def test_meta_acceptance_without_response_stays_unknown_and_never_retries_send(factory, monkeypatch):
+    business_id, phone_id = await _seed_business(factory)
+    event_key = f"wamid.{uuid4().hex}"
+    provider_calls = []
+
+    class Request:
+        headers = {"X-Hub-Signature-256": "sha256=test"}
+        async def body(self): return b"{}"
+        async def json(self): return {}
+
+    async def resolve(_phone_id): return {"id": business_id}
+    async def get_context(*_args): return {"state": "idle"}
+    async def no_quota(**_kwargs): return {"allowed": False, "message": "Límite alcanzado"}
+    async def mark_read(*_args): return None
+    async def accepted_but_lost(**_kwargs):
+        provider_calls.append(True)
+        raise TimeoutError("Meta accepted but local response was lost")
+
+    monkeypatch.setattr(main, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(main.whatsapp_client, "validate_signature", lambda *_args: True)
+    monkeypatch.setattr(main.whatsapp_client, "extract_message_from_webhook", lambda _payload: {
+        "message_id": event_key, "from": "18095550125", "text": "hola", "type": "text",
+        "business_phone_number_id": phone_id,
+    })
+    monkeypatch.setattr(main.whatsapp_client, "mark_as_read", mark_read)
+    monkeypatch.setattr(main.whatsapp_client, "send_text_message", accepted_but_lost)
+    monkeypatch.setattr(main.db_service, "get_business_by_phone_id", resolve)
+    monkeypatch.setattr(main.conversation_manager, "get_context", get_context)
+    monkeypatch.setattr(main, "route_guided_message", lambda *_args: SimpleNamespace(uses_ai=False))
+    monkeypatch.setattr(main, "consume_daily_quota", no_quota)
+
+    assert (await main.whatsapp_webhook(Request()))["status"] == "delivery_unknown"
+    assert (await main.whatsapp_webhook(Request()))["status"] == "ok"
+    assert provider_calls == [True]
+    async with factory() as db:
+        event = await db.scalar(select(InboundChannelEvent).where(InboundChannelEvent.provider_event_id == event_key))
+        assert event.status == "delivery_unknown"
+        assert event.send_status == "unknown"
+        assert event.provider_response_id is None
+        assert event.reply_payload["args"]["message"] == "Límite alcanzado"
+
+
+@pytest.mark.asyncio
+async def test_repeated_change_and_cancel_events_keep_one_business_result(factory, monkeypatch):
+    business_id, phone_id = await _seed_business(factory)
+    async with factory() as db, db.begin():
+        business = await db.get(Business, business_id)
+        business.onboarding_completed_at = datetime.now(timezone.utc)
+        service = Service(business_id=business_id, name="Consulta", duration_minutes=30,
+                          buffer_minutes=0, buffer_configured=True, price=100)
+        customer = Customer(business_id=business_id, phone_number=f"1809{uuid4().hex[:8]}")
+        db.add_all([service, customer])
+        await db.flush()
+        service_id, customer_id = service.id, customer.id
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
+    monkeypatch.setattr(db_service, "AsyncSessionLocal", factory)
+    start_at = (datetime.now(timezone.utc) + timedelta(days=2)).replace(hour=14, minute=0, second=0, microsecond=0)
+    booked = await db_service.create_appointment({
+        "business": business_id, "customer": customer_id,
+        "service": service_id, "start_at": start_at.isoformat(),
+    })
+    appointment_id = booked["id"]
+
+    for kind, invoke in (
+        ("update_appointment", lambda: db_service.update_appointment(
+            appointment_id, {"start_at": (start_at + timedelta(hours=1)).isoformat()})),
+        ("cancel_appointment", lambda: db_service.cancel_appointment(appointment_id)),
+    ):
+        event_key = f"wamid.{uuid4().hex}"
+        event = await inbound_events.admit(
+            provider_event_id=event_key, owner_id=None,
+            phone_number_id=phone_id, sender="18095550126",
+        )
+        await inbound_events.set_business(event.event_id, business_id)
+        token = inbound_events.activate_event(event.event_id)
+        try:
+            first = await invoke()
+        finally:
+            inbound_events.reset_event(token)
+        assert await inbound_events.fail(event.event_id) == "retryable"
+        retry = await inbound_events.admit(
+            provider_event_id=event_key, owner_id=None,
+            phone_number_id=phone_id, sender="18095550126",
+        )
+        assert retry.action == "effect"
+        assert retry.effect_kind == kind
+        token = inbound_events.activate_event(retry.event_id)
+        try:
+            second = await invoke()
+        finally:
+            inbound_events.reset_event(token)
+        assert first == second
+
+    async with factory() as db:
+        rows = (await db.execute(select(Appointment).where(Appointment.id == appointment_id))).scalars().all()
+        assert len(rows) == 1
+        assert rows[0].status == "A"
+        assert rows[0].date == start_at + timedelta(hours=1)
+
+
+@pytest.mark.asyncio
+async def test_prepared_reply_recovers_once_after_worker_fails_before_send(factory, monkeypatch):
+    business_id, phone_id = await _seed_business(factory)
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
+    event_key = f"wamid.{uuid4().hex}"
+    first = await inbound_events.admit(
+        provider_event_id=event_key, owner_id=None,
+        phone_number_id=phone_id, sender="18095550127",
+    )
+    assert (await inbound_events.admit(
+        provider_event_id=event_key, owner_id=None,
+        phone_number_id=phone_id, sender="18095550127",
+    )).action == "busy"
+    await inbound_events.prepare_reply(first.event_id, {
+        "kind": "text", "args": {"to": "18095550127", "message": "Reserva recibida",
+                                 "phone_number_id": phone_id},
+    }, business_id)
+    assert await inbound_events.fail(first.event_id) == "retryable"
+    retry = await inbound_events.admit(
+        provider_event_id=event_key, owner_id=None,
+        phone_number_id=phone_id, sender="18095550127",
+    )
+    assert retry.action == "reply"
+    sent = []
+
+    async def send_text(**kwargs):
+        sent.append(kwargs)
+        return {"messages": [{"id": f"out.{uuid4().hex}"}]}
+
+    monkeypatch.setattr(main.whatsapp_client, "send_text_message", send_text)
+    assert await main._send_prepared_reply(retry.event_id)
+    assert (await inbound_events.admit(
+        provider_event_id=event_key, owner_id=None,
+        phone_number_id=phone_id, sender="18095550127",
+    )).action == "done"
+    assert len(sent) == 1
+    async with factory() as db:
+        event = await db.get(InboundChannelEvent, retry.event_id)
+        assert event.status == "completed"
+        assert event.send_status == "sent"
 
 
 def _status_payload(phone_id, wamid, status, timestamp="1790000000", category=None):
@@ -98,6 +399,40 @@ def _status_payload(phone_id, wamid, status, timestamp="1790000000", category=No
             "statuses": [item],
         }}]}]
     }
+
+
+@pytest.mark.asyncio
+async def test_shared_owner_status_uses_the_business_that_sent_the_message(factory):
+    anchor_id, phone_id = await _seed_business(factory)
+    wamid = f"wamid.{uuid4().hex}"
+    async with factory() as db, db.begin():
+        anchor = await db.get(Business, anchor_id)
+        second = Business(
+            name="Segundo consultorio",
+            phone_number=f"1809{uuid4().hex[:10]}",
+            owner_id=anchor.owner_id,
+            is_active=True,
+        )
+        db.add(second)
+        await db.flush()
+        second_id = second.id
+
+    async with factory() as db:
+        assert await record_outbound_response(
+            db, second_id, {"messages": [{"id": wamid}]}
+        )
+        result = await record_whatsapp_status_payload(
+            db, _status_payload(phone_id, wamid, "delivered")
+        )
+        await db.commit()
+
+    assert result.recorded == 1 and result.unresolved == 0
+    async with factory() as db:
+        rows = (await db.scalars(select(MessageEvent).where(
+            MessageEvent.provider_message_id == wamid,
+        ))).all()
+    assert {row.business_id for row in rows} == {second_id}
+    assert all(row.business_id != anchor_id for row in rows)
 
 
 @pytest.mark.asyncio
@@ -394,6 +729,7 @@ async def test_webhook_records_meta_id_from_successful_outbound_reply(factory, m
     monkeypatch.setattr(main, "route_guided_message", lambda *_args: SimpleNamespace(uses_ai=False))
     monkeypatch.setattr(main, "consume_daily_quota", no_quota)
     monkeypatch.setattr(main, "AsyncSessionLocal", factory, raising=False)
+    monkeypatch.setattr(inbound_events, "AsyncSessionLocal", factory)
 
     assert (await main.whatsapp_webhook(Request()))["status"] == "ok"
     async with factory() as db:

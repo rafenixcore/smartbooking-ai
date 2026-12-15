@@ -549,9 +549,16 @@ async def run_conversation_turn(
         ) == State.AWAITING_NAME.value:
             customer_name = message_text.strip().title()
             if len(customer_name) > 2 and len(customer_name.split()) <= 4:
-                result = await db_service.find_or_create_customer(
-                    business_id, user_key, customer_name
-                )
+                try:
+                    result = await db_service.find_or_create_customer(
+                        business_id, user_key, customer_name
+                    )
+                except db_service.DuplicateCustomerMatchError:
+                    await conversation_manager.mark_main_menu(business_id, user_key)
+                    return (
+                        "El negocio debe revisar fichas duplicadas para este teléfono "
+                        "antes de continuar. Contacta directamente al negocio."
+                    )
                 customer = result["customer"]
                 customer_id = customer["id"]
                 await conversation_manager.set_customer_info(

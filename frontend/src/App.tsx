@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useAuthStore } from './store/authStore'
 import { Toaster } from 'sonner'
 import DashboardLayout from './components/layouts/DashboardLayout'
+import BusinessOnboarding from './pages/BusinessOnboarding'
 import { NotFound } from './pages/NotFound'
 import { ErrorBoundary } from './components/ui/ErrorBoundary'
 
@@ -104,6 +105,7 @@ function App() {
                 <Route path="services" element={<Services />} />
                 <Route path="schedule" element={<Schedule />} />
                 <Route path="settings" element={<BusinessSettings />} />
+                <Route path="businesses/new" element={<BusinessOnboarding createNew />} />
               </Route>
 
               {/* 404 */}

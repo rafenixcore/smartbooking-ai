@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/Card';
 import { Input } from '@/components/ui/Input';
 import { Badge } from '@/components/ui/Badge';
-import { Store, Calendar, Users, CheckCircle } from 'lucide-react';
+import { Store, Calendar, CheckCircle } from 'lucide-react';
 
 export default function TestUI() {
     return (

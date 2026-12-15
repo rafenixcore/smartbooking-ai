@@ -7,6 +7,8 @@ from typing import Dict
 from app.core.response_builder import BotReply
 from app.services import db_service
 from app.services.conversation_manager import conversation_manager
+from app.services.temporal import datetime_in_zone
+from app.utils.date_parse import format_date_human_es
 from app.utils import telegram_ui
 
 logger = logging.getLogger(__name__)
@@ -62,11 +64,11 @@ async def handle_check_appointment(nlu_result: Dict, context: Dict) -> BotReply:
 
         for i, appt in enumerate(visible, 1):
             # Parsear datetime
-            start_at = datetime.fromisoformat(appt['start_at'].replace('Z', '+00:00'))
+            start_at = datetime_in_zone(appt['start_at'], appt.get('business_timezone'))
 
             # Formatear fecha y hora
-            date_str = start_at.strftime("%A %d de %B")  # "Viernes 05 de diciembre"
-            time_str = start_at.strftime("%I:%M %p")  # "03:00 PM"
+            date_str = format_date_human_es(start_at.strftime("%Y-%m-%d"))
+            time_str = start_at.strftime("%I:%M %p")
 
             service_name = appt.get('service_name', 'Servicio')
             business_name = appt.get('business_name', '')

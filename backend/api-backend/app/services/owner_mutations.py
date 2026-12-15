@@ -27,7 +27,11 @@ async def owner_cancel_appointment(appointment_id: int, business_id: int) -> Mut
         return MutationResult(ok=False, error="not_found")
     if appt["status"] not in CANCELLABLE_STATUSES:
         return MutationResult(ok=False, error="not_cancellable")
-    cancelled = await db_service.cancel_appointment(appointment_id, notes="Cancelado por el dueño vía Telegram")
+    cancelled = await db_service.cancel_appointment(
+        appointment_id,
+        notes="Cancelado por el dueño vía Telegram",
+        actor_source="owner_telegram",
+    )
     if not cancelled:
         return MutationResult(ok=False, error="cancel_failed")
     logger.info("owner_cancel appointment=%s business=%s", appointment_id, business_id)

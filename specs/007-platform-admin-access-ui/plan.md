@@ -3,7 +3,7 @@
 **Rama**: `007-platform-admin-access-ui`
 **Fecha**: 2026-11-09
 **Especificación**: [spec.md](spec.md)
-**Estado**: T001–T032, T034 y T035 completadas. Los hallazgos R1–R6 de T035 se corrigieron localmente. La aplicación está desplegada; el usuario completó la recuperación y entró a `/admin`. T033 sigue pendiente del recorrido de invitación/alta y revisión de métricas.
+**Estado**: T001–T035 completadas. Los hallazgos R1–R6 de T035 se corrigieron localmente. La aplicación está desplegada; el usuario completó recuperación, invitación/alta y permisos en producción. T033 se cerró el 2026-12-15; pruebas locales previas cubren reenvío, reanudación, auditoría y métricas con datos sintéticos. Ver [quickstart.md](quickstart.md).
 
 ## Resumen
 

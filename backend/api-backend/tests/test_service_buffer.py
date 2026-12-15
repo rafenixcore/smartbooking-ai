@@ -10,10 +10,13 @@ def test_service_model_has_buffer_minutes_field():
     assert Service.__table__.c.buffer_minutes.default.arg == 0
 
 
-def test_buffer_minutes_default_is_zero():
+def test_new_service_requires_explicit_buffer_choice():
     service = Service(name="Corte", duration_minutes=30, price=500)
     assert service.buffer_minutes is None
-    payload = ServiceCreate(name="Corte", duration_minutes=30, price=500)
+    assert Service.__table__.c.buffer_configured.default.arg is True
+    with pytest.raises(Exception):
+        ServiceCreate(name="Corte", duration_minutes=30, price=500)
+    payload = ServiceCreate(name="Corte", duration_minutes=30, buffer_minutes=0, price=500)
     assert payload.buffer_minutes == 0
 
 

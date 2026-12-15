@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { useAuthStore } from './authStore'
+import type { LoginResponse } from '@/types'
 
 vi.mock('@/services/api', () => ({
   authAPI: {
@@ -31,23 +32,27 @@ describe('authStore', () => {
   })
 
   it('sets loading to true during login', async () => {
-    let resolveLogin!: (value: unknown) => void
-    mockAuthAPI.login.mockReturnValue(new Promise((r) => { resolveLogin = r }))
+    let resolveLogin!: (value: LoginResponse) => void
+    mockAuthAPI.login.mockReturnValue(new Promise<LoginResponse>((resolve) => { resolveLogin = resolve }))
 
     const loginPromise = useAuthStore.getState().login({ email: 'test@test.com', password: '123' })
     expect(useAuthStore.getState().isLoading).toBe(true)
 
-    resolveLogin({ access: 'tok', refresh: 'ref', user: { id: 1, name: 'T', email: 't@t.com', phone: '', email_verified: true, created_at: '' } })
+    resolveLogin({
+      access: 'tok',
+      refresh: 'ref',
+      user: { id: '1', name: 'T', email: 't@t.com', role: 'owner', email_verified: true, created_at: '' },
+    })
     await loginPromise
     expect(useAuthStore.getState().isLoading).toBe(false)
   })
 
   it('handles login success', async () => {
     const mockUser = {
-      id: 1,
+      id: '1',
       name: 'Test',
       email: 'test@test.com',
-      phone: '809-555-0100',
+      role: 'owner' as const,
       email_verified: true,
       created_at: '2026-01-01T00:00:00Z',
     }
@@ -94,10 +99,10 @@ describe('authStore', () => {
 
   it('sets user directly with setUser', () => {
     const mockUser = {
-      id: 1,
+      id: '1',
       name: 'Test',
       email: 'test@test.com',
-      phone: '809-555-0100',
+      role: 'owner' as const,
       email_verified: true,
       created_at: '2026-01-01T00:00:00Z',
     }

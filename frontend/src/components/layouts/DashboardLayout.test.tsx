@@ -17,7 +17,6 @@ const incompleteBusiness = {
   id: 41,
   owner: 8,
   name: '',
-  category: 'barbershop',
   phone: '',
   timezone: 'America/Santo_Domingo',
   is_active: true,
@@ -40,10 +39,17 @@ describe('DashboardLayout onboarding guard', () => {
   })
 
   it('keeps an incomplete business out of the panel and resumes onboarding', async () => {
-    vi.mocked(businessAPI.list).mockResolvedValue([incompleteBusiness])
+    vi.mocked(businessAPI.list).mockResolvedValue({
+      results: [incompleteBusiness],
+      count: 1,
+      offset: 0,
+      limit: 50,
+      next: null,
+      previous: null,
+    })
     vi.mocked(businessAPI.update).mockResolvedValue({
       ...incompleteBusiness,
-      name: 'Barbería Norte',
+      name: 'Mi negocio',
       phone: '8095551111',
       onboarding_completed_at: '2026-11-09T12:00:00Z',
     })
@@ -57,6 +63,7 @@ describe('DashboardLayout onboarding guard', () => {
           <Route path="/" element={<DashboardLayout />}>
             <Route index element={<div>Panel operativo</div>} />
           </Route>
+          <Route path="/schedule" element={<div>Configura tu horario</div>} />
         </Routes>
       </MemoryRouter>
     )
@@ -66,19 +73,22 @@ describe('DashboardLayout onboarding guard', () => {
     expect(screen.getByLabelText('Nombre del negocio')).toHaveValue('')
 
     fireEvent.change(screen.getByLabelText('Nombre del negocio'), {
-      target: { value: 'Barbería Norte' },
+      target: { value: 'Mi negocio' },
     })
     fireEvent.change(screen.getByLabelText('Teléfono del negocio'), {
       target: { value: '8095551111' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Completar alta' }))
+    expect(screen.getByLabelText('Nombre del negocio')).toHaveValue('Mi negocio')
+    expect(screen.getByLabelText('Teléfono del negocio')).toHaveValue('8095551111')
+    fireEvent.submit(screen.getByRole('button', { name: 'Completar alta' }).closest('form')!)
 
     await waitFor(() =>
       expect(businessAPI.update).toHaveBeenCalledWith(
         41,
-        expect.objectContaining({ name: 'Barbería Norte', phone: '8095551111' })
+        expect.objectContaining({ name: 'Mi negocio', phone: '8095551111' }),
+        undefined
       )
     )
-    expect(await screen.findByText('Panel operativo')).toBeInTheDocument()
+    expect(await screen.findByText('Configura tu horario')).toBeInTheDocument()
   })
 })

@@ -147,6 +147,7 @@ def build_slots(
     buffer_minutes: int = 0,
     preferred_time: Optional[str] = None,
     step_minutes: int = TIME_STEP_MINUTES,
+    display_timezone=None,
 ) -> list[dict]:
     if duration_minutes <= 0:
         return []
@@ -170,10 +171,10 @@ def build_slots(
             if not is_conflicting:
                 slots.append(
                     {
-                        "start_time": cursor.strftime("%I:%M %p").lstrip("0"),
+                        "start_time": (cursor.astimezone(display_timezone) if display_timezone else cursor).strftime("%I:%M %p").lstrip("0"),
                         "start_datetime": cursor.isoformat(),
                         "end_datetime": display_end_cursor.isoformat(),
-                        "is_preferred": cursor.hour in preferred_hours if preferred_hours else False,
+                        "is_preferred": (cursor.astimezone(display_timezone).hour if display_timezone else cursor.hour) in preferred_hours if preferred_hours else False,
                     }
                 )
 
